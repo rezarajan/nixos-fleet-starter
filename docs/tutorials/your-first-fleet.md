@@ -1,0 +1,106 @@
+# Your first fleet: one VM, installed over Tailscale
+
+*Tutorial: from nothing to a freshly installed KDE desktop VM you reach only over your tailnet.
+About an hour, most of it waiting.*
+
+You will create a private fleet repo, describe one machine, and install it with one command.
+Along the way you'll see how the machine stays reachable while it is wiped and reinstalled.
+
+## What you need
+
+- A laptop with Nix (flakes enabled) and Tailscale, signed in to your tailnet.
+- A **test VM** you don't mind erasing: any Linux with at least 4 GB of RAM and a 20 GB
+  disk, joined to your tailnet with Tailscale SSH (`tailscale up --ssh`). We'll call its
+  current tailnet name `old-vm`.
+- In your tailnet policy, an `ssh` rule that lets you in to it as `root` with
+  `"action": "accept"`.
+
+## 1. Create your fleet repo
+
+```bash
+mkdir my-fleet && cd my-fleet
+nix flake init -t github:rezarajan/nixos-fleet-starter
+jj git init          # or: git init && git add -A
+nix develop
+```
+You're now in a shell with `fleet`, `set-secret`, `sops`, `colmena` and `tailcat`.
+
+## 2. Describe the fleet
+
+First make an age key. It is how you, the admin, decrypt the fleet's secrets:
+```bash
+mkdir -p ~/.config/sops/age && age-keygen -o ~/.config/sops/age/keys.txt
+age-keygen -y ~/.config/sops/age/keys.txt      # prints your public key, age1...
+```
+Open `site.nix` and set:
+1. `timeZone`, for example `"Europe/London"`.
+2. `secrets.admins`: your `age1...` public key.
+3. Your SSH public key (`cat ~/.ssh/id_ed25519.pub`) in `users.admin.sshKeys`.
+4. `access.tailcat.region`: a relay region near your machines. List them with
+   `tailcat genkey --region=list`.
+5. `access.tailcat.allowedClients`: your Tailcat client key, from `fleet tailcat-client`.
+
+## 3. Set up secrets
+
+```bash
+fleet sync
+```
+This creates the **fleet seed** (`secrets/fleet.yaml`, readable only by the admins) and
+writes `.sops.yaml` for you. You never edit `.sops.yaml` by hand. Every machine's keys are
+derived from the seed and the machine's name, so there is nothing to create per machine.
+
+In the Tailscale admin console (*Settings > Keys*), create a reusable, pre-approved, tagged
+auth key, and store it:
+```bash
+set-secret value tailscale-auth-key
+set-secret password user
+```
+
+## 4. Add the VM
+
+Add one line to `hosts.nix`. VMs have nobody to type a disk passphrase, so turn encryption off:
+```nix
+{
+  vm-01 = { machine.disk.encrypt = false; };
+}
+```
+That is all. `fleet install` records the hardware report and picks the disk (the largest
+internal one) for you.
+
+## 5. Install it
+
+```bash
+fleet install vm-01 --via tailscale:old-vm
+```
+Type `vm-01` to confirm. Now watch the stages:
+
+- **Syncing**: the seed and `hosts/vm-01/identity.json` (the machine's public identity) are
+  brought up to date.
+- **Switching the machine to the fleet installer**: the VM drops off the network. For a
+  minute, nothing answers. (The switch uses *kexec*: it loads the installer's kernel from the
+  running system, so nobody has to press a key.)
+- It's back, as the *same* tailnet device `old-vm`, now running the installer from memory.
+  That's the whole trick: [how it works](../explanation/remote-provisioning.md).
+- **Recording vm-01's hardware**: saved to `hosts/vm-01/facter.json`, along with
+  `hosts/vm-01/install.json`. Commit both.
+- **Building**, **Installing**, **Handing over**, then rebooting into vm-01.
+- **Verifying**: `fleet` logs in as `admin` over Tailscale SSH, checks sudo, then removes the
+  provisioning Tailcat access.
+
+## 6. Look around
+
+```bash
+ssh admin@vm-01
+snapper list                 # snapshots of /
+snapper -c home list         # snapshots of /home
+```
+In the Tailscale admin console, the device that was `old-vm` is now `vm-01`: same device, no
+leftovers. Open the VM's display to see the KDE login screen.
+
+## Where next
+
+- Add real machines: [How to add a machine](../how-to/add-a-machine.md). For a physical PC
+  with no existing system, see
+  [Install bare metal with a USB stick](../how-to/install-bare-metal-with-a-usb-stick.md).
+- Change what is installed, then `colmena apply`: [Day to day](../how-to/day-to-day.md)
+- Understand the access options: [Access settings](../reference/access.md)

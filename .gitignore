@@ -1,4 +1,6 @@
-# Identity keys of machines from before the fleet seed (extra/<host>/). Never commit.
-extra/
 result
 result-*
+extra/
+*.key
+keys.txt
+/tmp/

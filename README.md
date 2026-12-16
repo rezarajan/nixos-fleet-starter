@@ -3,8 +3,8 @@
 **Your office's workstations, declared in one repo, installed and managed from anywhere.**
 
 KDE Plasma desktops on NixOS, set up and updated entirely over the network. Nobody needs to be at
-the machine, and you don't need to be on its network. Describe your machines and people here,
-and one command does the rest.
+the machine, and you don't need to be on its network. Describe your machines and people in a
+small private repo, and one command does the rest.
 
 ```bash
 fleet image front-desk --out front-desk.img   # a USB stick for a brand-new PC
@@ -12,27 +12,44 @@ fleet install front-desk                       # from anywhere: wipe, install, v
 colmena apply                                  # later: update every machine
 ```
 
-This is a **starter**: copy it to a **private** repo and make it yours. The machinery
-(installer, `fleet` command, desktop setup) lives in the
-[fleet template](https://github.com/rezarajan/nixos-config-for-office-workstation), which this
-repo imports. You get its updates with `nix flake update fleet`.
+This repo holds the machinery (installer, `fleet` command, desktop setup) and a starting point
+for your own fleet repo. **Your fleet lives in a private repo** made from it; it holds no real
+machines, keys or secrets itself. You get updates with `nix flake update fleet`.
 
 | | |
 | --- | --- |
 | **Desktop** | NixOS 26.11 · KDE Plasma 6 (Wayland) · Chrome · office suite (pdfcraft, wordcraft, gridcraft) · OBS · Ghostty |
-| **Reach** | Tailscale, with [Tailcat](https://tailscale.com/blog/tailcat) as a second way in while provisioning |
-| **Install** | One command, over the network. Bare metal from a USB stick, or any running Linux |
+| **Reach** | Tailscale, with [Tailcat](https://tailscale.com/blog/tailcat) as a second way in while provisioning. Per machine: Tailscale, OpenSSH, or in-person only |
+| **Install** | One command, over the network. Bare metal from a USB stick, or any running Linux. `fleet adopt` takes over a NixOS install and keeps its disk |
 | **Identity** | Every machine's keys derived from one fleet seed: nothing per machine to store or copy |
-| **Disks** | btrfs, hourly snapshots of `/` and `/home`, optional encryption, Limine boot loader |
-| **Hardware** | Detected per machine: drivers, GPUs (incl. Nvidia), VM guest tools, 3D in VMs |
+| **Disks** | btrfs, hourly snapshots of `/` and `/home`, optional encryption. Limine boot loader by default (systemd-boot or GRUB selectable); UEFI or legacy BIOS |
+| **Hardware** | Detected per machine: drivers, firmware, GPUs (incl. Nvidia), VM guest tools, 3D in VMs |
 | **People** | Defined once, the same on every machine. Passwords stored encrypted |
 
 ---
 
-## What's in here
+## Quick start
+
+### Before you start
+
+- **Nix** with flakes enabled.
+- A **[Tailscale](https://tailscale.com) tailnet**, and in its access policy an `ssh` rule
+  that lets you in to your machines' tag as `root` and `admin` with `"action": "accept"`.
+- **A private repo for your fleet.** Its names, keys and (encrypted) secrets belong there,
+  not in public.
+
+### 1. Make your fleet repo
+
+```bash
+nix flake new -t github:rezarajan/nixos-fleet-starter my-fleet
+cd my-fleet && git init && git add -A      # or: jj git init
+nix develop                                # fleet, set-secret, colmena, sops, tailcat
+```
+
+You get:
 
 ```
-flake.nix                    imports the fleet template; you rarely touch this
+flake.nix                    imports this repo as `fleet`; you rarely touch it
 site.nix                     your fleet: time zone, admins, how machines are reached, people
 hosts.nix                    your machines: one line each
 hosts/                       what `fleet` records about each machine (hardware, install facts)
@@ -42,25 +59,6 @@ secrets/common.yaml.example  what the secrets look like, unencrypted
 
 Everything secret is encrypted with [sops](https://github.com/getsops/sops). `.sops.yaml` is
 generated for you.
-
-## Before you start
-
-- **Nix** with flakes enabled.
-- A **[Tailscale](https://tailscale.com) tailnet**, and in its access policy an `ssh` rule
-  that lets you in to your machines' tag as `root` and `admin` with `"action": "accept"`.
-- **A private repo for your copy.** Your fleet's names, keys and (encrypted) secrets belong
-  there, not in public.
-
-## Quick start
-
-### 1. Make it yours
-
-```bash
-nix flake new -t github:rezarajan/nixos-config-for-office-workstation my-fleet
-cd my-fleet && git init && git add -A      # or: jj git init
-nix develop                                # fleet, set-secret, colmena, sops, tailcat
-```
-Or click **Use this template** on GitHub, make it private, and clone it.
 
 ### 2. Describe your fleet in `site.nix`
 
@@ -115,33 +113,98 @@ and only then removes the temporary access it used. Commit what it recorded in `
 ### 6. Day to day
 
 ```bash
-colmena apply                    # deploy changes to every machine
+colmena apply                      # deploy changes to every machine
 nix flake update && colmena apply  # update everything
-fleet connect front-desk         # a shell on a machine
+fleet connect front-desk           # a shell on a machine
 ```
 
-## How a remote install stays connected
+## How a remote install keeps its connection
+
+Reinstalling a machine you can only reach over the network replaces its operating system
+twice (current system, then an installer that runs from memory, then the new system) while
+you stay connected. `fleet` makes the machine keep **the same tailnet identity and the same
+Tailcat address** through every stage, so the connection always finds it again.
+
+The keys behind that identity are not stored per machine. They are **derived** from one
+secret, the fleet seed, plus the machine's name. Spare access is removed only after your
+real access is verified.
 
 ```mermaid
 sequenceDiagram
+    autonumber
     actor You as You (fleet)
     participant Net as Tailnet / Tailcat
-    participant PC as The PC
-    You->>PC: connect (tailnet name, then its Tailcat address)
-    You->>PC: switch to the fleet installer, keeping its identity
-    PC->>Net: back as the same device, same addresses
-    You->>PC: record hardware, partition, install
-    PC->>Net: reboots into the new system, same device
-    You->>PC: verify access, then remove the temporary access
+    participant Box as The machine
+    participant Inst as Fleet installer (in RAM)
+
+    Note over You: fleet install derives the host's keys from the fleet seed.<br/>They live in a RAM folder for this one command.
+    alt Bare metal
+        You->>Box: fleet image writes a USB stick, someone boots the machine from it
+        Box->>Net: comes up as the host name and on its derived Tailcat address
+    else Machine already reachable
+        You->>Box: --via route, or its tailnet name, or its derived Tailcat address
+    end
+    You->>Net: connect (tailnet name first, then Tailcat address)
+    alt Booted from the stick
+        Note over Box,Inst: already the fleet installer, no switch needed
+    else Any other system
+        You->>Box: carry identity over: Tailscale state, identity key, Tailcat key
+        You->>Box: switch to the fleet installer with kexec
+        Box--xNet: old system gone
+        Inst->>Net: back as the SAME tailnet device and the SAME Tailcat address
+    end
+    You->>Inst: record hardware (hosts/host/facter.json) and install facts (install.json)
+    You->>Inst: build, then partition (disko) and install (nixos-anywhere)
+    You->>Inst: hand over Tailscale state and the Tailcat key to the new disk
+    Inst->>Inst: reboot
+    Box->>Net: new system, same tailnet device, same Tailcat address
+    You->>Box: verify each access path on its own
+    alt all verified
+        You->>Box: remove the provisioning Tailcat key
+        You->>You: delete the RAM folder
+    else something failed
+        Note over You,Box: Tailcat stays up so you can fix it
+    end
 ```
 
-## Learn more
+The full version, with the reasons behind each step: [How remote provisioning keeps its
+connection](docs/explanation/remote-provisioning.md).
 
-The full documentation lives with the template:
+> **Status:** tested end to end on virtual machines reached only over Tailscale: remote
+> install, adopt, and a blank machine booted from a `fleet image` stick. The Tailcat routes,
+> the fallback watchdog and real hardware are still to test
+> ([#1](https://github.com/rezarajan/nixos-fleet-starter/issues/1)).
+
+## Documentation
 
 | | |
 | --- | --- |
-| **Tutorial** | [Your first fleet](https://github.com/rezarajan/nixos-config-for-office-workstation/blob/main/docs/tutorials/your-first-fleet.md) |
-| **How-to** | [Install bare metal with a USB stick](https://github.com/rezarajan/nixos-config-for-office-workstation/blob/main/docs/how-to/install-bare-metal-with-a-usb-stick.md) · [Adopt an existing NixOS install](https://github.com/rezarajan/nixos-config-for-office-workstation/blob/main/docs/how-to/adopt-a-machine.md) · [Recover when provisioning stops](https://github.com/rezarajan/nixos-config-for-office-workstation/blob/main/docs/how-to/recover-from-a-failed-run.md) · [Day to day](https://github.com/rezarajan/nixos-config-for-office-workstation/blob/main/docs/how-to/day-to-day.md) |
-| **Reference** | [The `fleet` command](https://github.com/rezarajan/nixos-config-for-office-workstation/blob/main/docs/reference/fleet-cli.md) · [Access settings](https://github.com/rezarajan/nixos-config-for-office-workstation/blob/main/docs/reference/access.md) · [Repo and machine settings](https://github.com/rezarajan/nixos-config-for-office-workstation/blob/main/docs/reference/fleet-repo.md) |
-| **Explanation** | [How remote provisioning keeps its connection](https://github.com/rezarajan/nixos-config-for-office-workstation/blob/main/docs/explanation/remote-provisioning.md) · [Security model](https://github.com/rezarajan/nixos-config-for-office-workstation/blob/main/docs/explanation/security.md) |
+| **Tutorial**: learn by doing | [Your first fleet: one VM, installed over Tailscale](docs/tutorials/your-first-fleet.md) |
+| **How-to guides**: get a task done | [Add a machine](docs/how-to/add-a-machine.md) · [Install a machine remotely](docs/how-to/install-a-machine.md) · [Install bare metal with a USB stick](docs/how-to/install-bare-metal-with-a-usb-stick.md) · [Adopt an existing NixOS install](docs/how-to/adopt-a-machine.md) · [Reach a machine not on your tailnet](docs/how-to/reach-a-machine-not-on-your-tailnet.md) · [Recover when provisioning stops](docs/how-to/recover-from-a-failed-run.md) · [Day to day](docs/how-to/day-to-day.md) |
+| **Reference**: look something up | [The `fleet` command](docs/reference/fleet-cli.md) · [Access settings](docs/reference/access.md) · [Your fleet repo and its settings](docs/reference/fleet-repo.md) |
+| **Explanation**: understand why | [How remote provisioning keeps its connection](docs/explanation/remote-provisioning.md) · [Security model](docs/explanation/security.md) |
+
+## Things to know
+
+- **Snapshots are not backups.** They live on the same disk: they cover accidental deletes, not a dead disk.
+- **Nvidia:** RTX 20 / GTX 16 and newer get the current driver; GTX 750 to 10-series the 580
+  legacy branch; older cards stay on `nouveau`. Hybrid-graphics laptops need extra settings
+  this repo does not include.
+- **Chrome is the only unfree app** (plus Nvidia drivers when present); anything else unfree fails the build.
+- **Passwords live in the fleet repo**, so users cannot change their own.
+
+## Working on this repo
+
+```
+flake.nix            lib.mkFleet, the fleet-repo template, checks
+lib/mkFleet.nix      turns a fleet repo's data into systems, a Colmena hive, the installer and the fleet CLI
+lib/fleet/           the fleet command: small steps, and each machine's programs built from its config
+modules/             what every machine gets (access.nix decides how it is reached)
+installer/           the fleet's kexec installer and USB image: carry a machine's identity across the switch
+scripts/             set-secret
+template/            the skeleton of a fleet repo (`nix flake new -t`)
+docs/                tutorials, how-to guides, reference, explanation
+```
+
+`nix flake check` evaluates an example machine, every boot loader, and the installer, and fails
+if real config (a `.sops.yaml`, secrets, or `extra/` keys) appears outside `template/`.
