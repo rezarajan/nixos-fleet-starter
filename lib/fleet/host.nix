@@ -197,7 +197,7 @@ in
     fleet-image-identity "$rt" ${name} "$out"
     echo "    wrote $out. It holds ${name}'s keys: keep it safe, delete it after use." >&2
     echo "    1. sudo dd if=$out of=/dev/sdX bs=4M conv=fsync status=progress" >&2
-    echo "    2. at the machine: Secure Boot off, stick and network in, boot the stick once" >&2
+    echo "    2. at the machine: Secure Boot off, stick in, network cable in (or a Wi-Fi from site.nix in range), boot the stick once" >&2
     echo "    3. here: fleet install ${name}" >&2
   '';
 

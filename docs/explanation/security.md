@@ -34,6 +34,10 @@
 - **The provisioning keys** (Tailcat key, SSH key) are deleted from the machine only after
   the real access paths are verified, and kept if verification fails, so you are never locked out.
 - **Passwords** are typed with echo off, hashed, and stored encrypted (`set-secret`).
+- **Wi-Fi passphrases** are common secrets: every machine can decrypt every network's
+  passphrase. On disk they are root-only, but NetworkManager's settings dialog may reveal them
+  to whoever sits at the desktop, so treat them as known to everyone who uses the machines,
+  like any office Wi-Fi password. The USB stick holds them only encrypted.
 
 ## Trust during the install
 

@@ -69,6 +69,7 @@ generated for you.
 | `users.admin.sshKeys` | your SSH public key (`~/.ssh/id_ed25519.pub`) |
 | `access.tailcat.region` | a relay region near your machines: `tailcat genkey --region=list` |
 | `access.tailcat.allowedClients` | your Tailcat client key: `fleet tailcat-client` |
+| `wifi` | only for machines without a network cable: `office = { ssid = "Office Wi-Fi"; };` |
 | `users` | one entry per person |
 
 ### 3. Create the secrets
@@ -77,6 +78,7 @@ generated for you.
 fleet sync                                  # creates the fleet seed and .sops.yaml
 set-secret value tailscale-auth-key         # Tailscale admin > Settings > Keys: reusable, pre-approved, tagged
 set-secret password alice                   # once per person who logs in with a password
+set-secret value wifi-office                # once per Wi-Fi network in site.nix, if any
 ```
 
 ### 4. Add a machine
@@ -96,8 +98,9 @@ One line in `hosts.nix`:
 fleet image front-desk --out front-desk.img
 sudo dd if=front-desk.img of=/dev/sdX bs=4M conv=fsync status=progress
 ```
-At the PC: turn Secure Boot off, plug in the stick and a network cable, and boot the stick
-once. It appears on your tailnet as `front-desk`. Then, from anywhere:
+At the PC: turn Secure Boot off, plug in the stick and a network cable (or be in range of a
+Wi-Fi network from `site.nix`), and boot the stick once. It appears on your tailnet as
+`front-desk`. Then, from anywhere:
 ```bash
 fleet install front-desk
 ```

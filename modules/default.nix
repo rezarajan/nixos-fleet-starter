@@ -8,6 +8,7 @@
     ./access.nix
     ./users.nix
     ./tailscale.nix
+    ./wifi.nix
     ./desktop.nix
     ./apps.nix
   ];

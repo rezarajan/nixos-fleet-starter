@@ -45,6 +45,8 @@
           users.admin.sshKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderPlaceholderPlaceholderPlace example" ];
           access.tailcat.allowedClients = [ "nodekey:0000000000000000000000000000000000000000000000000000000000000000" ];
           access.tailcat.region = 1;
+          # Exercises the Wi-Fi path in the example host and the installer.
+          wifi.office.ssid = "Office Wi-Fi";
         };
         hosts = import ./template/hosts.nix;
         hostsDir = ./template/hosts;
@@ -97,6 +99,7 @@
           assert c.machine.disk.device == "/dev/disk/by-id/nvme-Example_SSD_123";
           assert c.machine.boot.loader == "limine";
           assert c.boot.loader.limine.enable;
+          assert c.networking.networkmanager.ensureProfiles.profiles ? fleet-wifi-office;
           pkgs.writeText "example-defaults" "ok";
         # Every supported boot loader on the firmware it supports evaluates to a full system.
         boot-loaders =

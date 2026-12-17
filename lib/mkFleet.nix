@@ -115,6 +115,13 @@ let
   # The `fleet` command: each machine's programs, built from its configuration (lib/fleet/).
   fleetCommand = import ./fleet {
     inherit pkgs lib system nixosConfigurations hostNames hasHostFile admins sopsConfig installer installerImage;
+    # Every Wi-Fi passphrase a machine or the installer needs: `fleet sync` checks they are set.
+    wifiSecrets = map (n: "wifi-${n}") (
+      lib.unique (
+        lib.attrNames (site.wifi or { })
+        ++ lib.concatMap (name: lib.attrNames nixosConfigurations.${name}.config.machine.wifi) hostNames
+      )
+    );
     # Each machine as a fresh install would see it (without its recorded install facts):
     # a reinstall gets the configured boot loader, not the one recorded last time.
     freshConfigs = lib.genAttrs hostNames (
