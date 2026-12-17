@@ -18,7 +18,7 @@ its `hosts/<name>/default.nix` (for example `access.ssh.enable = true;`).
 | `access.tailcat.region` | integer | `null` | The relay region inside every machine's Tailcat address (`tailcat genkey --region=list`). **Required** if either Tailcat option is on. Fixed, so addresses never change. Usually set in `site.nix` |
 | `access.tailcat.generation` | integer | `1` | Bump to rotate the machine's Tailcat key, and so its address |
 | `machine.identity.generation` | integer | `1` | Bump to rotate the machine's identity key. The machine must then be reinstalled or re-adopted |
-| `access.tailcat.allowedClients` | list of strings | `[ ]` | Tailcat client keys (`nodekey:…`) allowed to connect. Required if either Tailcat option is on |
+| `access.tailcat.allowedClients` | list of strings | `[ ]` | Extra Tailcat client keys (`nodekey:…`) allowed to connect. `fleet` needs none: it connects with the fleet's own client key, derived from the seed |
 | `access.remote` | bool, read-only | | `true` if Tailscale or OpenSSH is on. `false` means *in-person only* |
 | `access.deployUser` | string, read-only | `site.deployUser` | The account `fleet` and Colmena log in as |
 
@@ -36,7 +36,7 @@ its `hosts/<name>/default.nix` (for example `access.ssh.enable = true;`).
 The build stops with a message if:
 
 - OpenSSH is tailnet-only (`lan = false`) but Tailscale is off: nothing could reach it.
-- A Tailcat option is on but `allowedClients` is empty: anyone with the address could connect.
+- `tailcat.fallback` is on but the machine's identity is not recorded yet (`fleet sync`).
 - A Tailcat option is on but `access.tailcat.region` is not set.
 - `fallback` is on for an in-person-only machine: there is no remote path to back up.
 - `fallback` is on but no admin user has `sshKeys`: nobody could log in through it.

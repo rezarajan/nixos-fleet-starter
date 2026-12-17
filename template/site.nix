@@ -9,11 +9,17 @@
   deployUser = "admin";
 
   # Who may decrypt the secrets (and the fleet seed, from which every machine's keys are
-  # derived): your age public key, `age-keygen -y ~/.config/sops/age/keys.txt`. Then run
-  # `fleet sync`, which writes .sops.yaml and creates the seed.
+  # derived): age recipients (age1...). Your key is yours: SOPS_AGE_KEY_FILE names it.
+  #
+  #   a plain age key   age-keygen -o <path>; recipient: age-keygen -y <path>
+  #   a hardware key    add its age plugin below; its key file and recipient come from the
+  #                     plugin (e.g. age-plugin-yubikey --generate, age-plugin-tpm --generate)
   secrets.admins = [
     # "age1..."
   ];
+  # Age plugins your key needs, by name: "yubikey", "tpm", "ledger", "fido2-hmac",
+  # "openpgp-card", ... (nixpkgs' age-plugin-<name>). Empty for a plain age key.
+  secrets.agePlugins = [ ];
 
   # How machines are reached once provisioned. Fleet-wide defaults; a machine's entry in
   # hosts.nix can override any of them (e.g. `access.tailscale.enable = false;`).
@@ -27,9 +33,8 @@
   #                         stopped and deleted once the paths above are verified
   #   tailcat.fallback      dormant break-glass server, started only when every remote
   #                         path has been down for fallbackAfter seconds (opt-in)
-  #   tailcat.allowedClients  Tailcat client keys allowed to connect: run
-  #                         `tailcat genkey --client --key=client-default` once, paste the
-  #                         printed key here. Required if either Tailcat option is on.
+  #   tailcat.allowedClients  extra Tailcat client keys allowed to connect. `fleet` needs
+  #                         none: it connects with the fleet's own key, derived from the seed.
   access = {
     tailscale.enable = true;
     ssh = {

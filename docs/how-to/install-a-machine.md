@@ -47,7 +47,7 @@ first connection. If the machine has no system yet, or you cannot reach it, use
    ssh admin@front-desk
    ```
 5. Commit what `fleet` recorded: `hosts/front-desk/{facter.json,install.json,identity.json}`,
-   `secrets/fleet.yaml` and `.sops.yaml`.
+   `secrets/fleet.yaml` and `secrets/common.yaml` (re-encrypted to the new machine).
 
 `fleet` always switches into its own installer, even from a stock NixOS installer. It skips
 the switch only if the machine already runs a fleet image (it checks for `/etc/fleet-installer`).

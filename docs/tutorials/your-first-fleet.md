@@ -27,10 +27,13 @@ You're now in a shell with `fleet`, `set-secret`, `sops`, `colmena` and `tailcat
 
 ## 2. Describe the fleet
 
-First make an age key. It is how you, the admin, decrypt the fleet's secrets:
+First make an age key, anywhere you like, and point sops's standard variable at it. It is how
+you, the admin, decrypt the fleet's secrets. (A hardware key works too: see
+`secrets.agePlugins` in `site.nix`.)
 ```bash
-mkdir -p ~/.config/sops/age && age-keygen -o ~/.config/sops/age/keys.txt
-age-keygen -y ~/.config/sops/age/keys.txt      # prints your public key, age1...
+age-keygen -o <path>
+export SOPS_AGE_KEY_FILE=<path>
+age-keygen -y "$SOPS_AGE_KEY_FILE"     # prints your public key, age1...
 ```
 Open `site.nix` and set:
 1. `timeZone`, for example `"Europe/London"`.
@@ -38,16 +41,13 @@ Open `site.nix` and set:
 3. Your SSH public key (`cat ~/.ssh/id_ed25519.pub`) in `users.admin.sshKeys`.
 4. `access.tailcat.region`: a relay region near your machines. List them with
    `tailcat genkey --region=list`.
-5. `access.tailcat.allowedClients`: your Tailcat client key, from `fleet tailcat-client`.
 
 ## 3. Set up secrets
 
-```bash
-fleet sync
-```
-This creates the **fleet seed** (`secrets/fleet.yaml`, readable only by the admins) and
-writes `.sops.yaml` for you. You never edit `.sops.yaml` by hand. Every machine's keys are
-derived from the seed and the machine's name, so there is nothing to create per machine.
+sops's config comes from Nix (`SOPS_CONFIG`, set by `nix develop`): there is no `.sops.yaml`.
+The **fleet seed** (`secrets/fleet.yaml`, random, readable only by the admins) is created the
+first time `fleet` needs it. Every machine's keys, and the Tailcat key `fleet`
+connects with, are derived from the seed, so there is nothing to create per machine.
 
 In the Tailscale admin console (*Settings > Keys*), create a reusable, pre-approved, tagged
 auth key, and store it:

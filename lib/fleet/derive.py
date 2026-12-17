@@ -11,6 +11,8 @@ Writes into <outdir> (which must exist, owner-only):
     ssh_host_ed25519_key(.pub)    the machine's identity: decrypts its secrets (sops/age)
     provision_key(.pub)           SSH key for logging in through the first-mile Tailcat server
     tailcat/server.private.json   the machine's Tailcat server key (fixed relay region)
+    tailcat/client.private.json   the fleet's Tailcat client key (the same for every host),
+    tailcat/client.pub            and its public key: the client `fleet` connects with
 """
 
 import hashlib
@@ -21,6 +23,7 @@ import sys
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 VERSION = "fleet/v1"
 
@@ -85,6 +88,18 @@ def main() -> None:
         json.dumps(key).encode(),
         0o600,
     )
+
+    # The client `fleet` connects with: one per fleet, so whoever holds the seed can connect.
+    client = derive(seed, "tailcat-client", "fleet", "1")
+    public = X25519PrivateKey.from_private_bytes(client).public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    write(
+        os.path.join(outdir, "tailcat", "client.private.json"),
+        json.dumps({"Private": "privkey:" + client.hex()}).encode(),
+        0o600,
+    )
+    write(os.path.join(outdir, "tailcat", "client.pub"), b"nodekey:" + public.hex().encode() + b"\n", 0o644)
 
 
 if __name__ == "__main__":

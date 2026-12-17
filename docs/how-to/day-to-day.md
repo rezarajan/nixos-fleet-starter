@@ -61,7 +61,8 @@ recorded `hosts/<name>/` files are reused. The configuration comes back exactly.
 
 1. Set `access.tailcat.fallback = true;` for the machine (or in `site.nix`) and run
    `fleet sync`. It stores the machine's derived Tailcat key as the secret
-   `tailcat-key-<host>`. There is no key to make by hand.
+   `tailcat-key-<host>`. There is no key to make by hand. (`fleet install`, `adopt` and
+   `image` do this themselves; `colmena apply` does not, hence this step.)
 2. Deploy: `colmena apply --on front-desk`.
 3. If every remote path is down for 10 minutes, the machine starts Tailcat on its own
    address. You can compute that address ahead of time, and connect:

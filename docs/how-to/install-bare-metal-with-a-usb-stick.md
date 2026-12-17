@@ -12,7 +12,7 @@ from it, it comes up as `<host>` on your tailnet and on its own Tailcat address,
 ## Before you start
 
 - The machine is in `hosts.nix` ([How to add a machine](add-a-machine.md)).
-- `secrets.admins`, `access.tailcat.region` and `access.tailcat.allowedClients` are set in
+- `SOPS_AGE_KEY_FILE` points at your age key, `secrets.admins` and `access.tailcat.region` are set in
   `site.nix`, and `tailscale-auth-key` is stored
   ([tutorial](../tutorials/your-first-fleet.md)).
 - A USB stick of 2 GB or more. **It is overwritten.**
@@ -64,8 +64,7 @@ The stick joins Wi-Fi by itself: nobody types a password at the machine. Before 
    ```bash
    set-secret value wifi-office
    ```
-3. Continue with step 1. `fleet image` runs `fleet sync` first, which refuses to go on if a
-   network has no passphrase.
+3. Continue with step 1. If a network has no passphrase, the build stops and names it.
 
 The installer on the stick decrypts the passphrase with the machine's identity, joins the
 network, then joins your tailnet. The installed system joins the same networks at every boot
