@@ -17,6 +17,7 @@
   sopsConfig,
   installer,
   installerImage,
+  wifiSecrets,
 }:
 let
   inherit (pkgs) writeShellApplication;
@@ -113,6 +114,15 @@ let
           [ ! -f "$f" ] || { sops updatekeys --yes "$f" >/dev/null 2>&1 && echo "    ✓ re-encrypted ''${f#"$flake"/}" >&2; }
         done
       fi
+
+      # A missing Wi-Fi passphrase would leave a machine without a network after the install,
+      # and the installer without its secrets. Key names are plain text in a sops file.
+      need() {
+        if [ ! -f "$common" ] || ! grep -q "^$1:" "$common"; then
+          echo "fleet: Wi-Fi network ''${1#wifi-} has no passphrase: set-secret value $1" >&2; exit 1
+        fi
+      }
+      ${lib.concatMapStrings (key: "need ${lib.escapeShellArg key}\n") wifiSecrets}
     '';
   };
 

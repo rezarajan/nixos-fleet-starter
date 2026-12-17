@@ -48,6 +48,17 @@
     };
   };
 
+  # Wi-Fi networks every machine joins at boot, and the fleet installer too: so a PC with no
+  # network cable can be installed from a USB stick. One entry per network; the passphrase is
+  # the secret `wifi-<name>` (`set-secret value wifi-office`). WPA2/WPA3-Personal only. A
+  # machine can override this in hosts.nix with `machine.wifi = { };` (or its own networks).
+  #
+  #   ssid    the network's name, as it appears on a phone
+  #   hidden  true if the network does not broadcast its name     (default: false)
+  wifi = {
+    # office = { ssid = "Office Wi-Fi"; };
+  };
+
   # Every account on every machine. Add as many as you need; each is created on all
   # machines, and each one's attributes are optional except where noted.
   #
