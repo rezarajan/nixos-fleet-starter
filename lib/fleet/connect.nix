@@ -1,7 +1,7 @@
 # The ProxyCommand every `fleet` connection uses: tries each route in a routes file, in
 # order, and relays the SSH connection over the first one that answers.
 #
-#   fleet-connect <routes-file>      lines:  tcp <host> <port>  |  tailcat <address>
+#   fleet-connect <routes-file>      lines:  tcp <host> <port>  |  tailcat <address> <client-key>
 { writeShellApplication, socat, tailcat, coreutils }:
 writeShellApplication {
   name = "fleet-connect";
@@ -18,9 +18,9 @@ writeShellApplication {
             exec socat - "TCP:$a:$b"
           fi ;;
         tailcat)
-          if tailcat ping --timeout=4s "$a" >/dev/null 2>&1; then
+          if tailcat --key="$b" ping --timeout=4s "$a" >/dev/null 2>&1; then
             echo "[fleet] via Tailcat" >&2
-            exec tailcat "$a" 22
+            exec tailcat --key="$b" "$a" 22
           fi ;;
       esac
     done 3< "$1"

@@ -17,6 +17,7 @@
   coreutils,
   gnugrep,
   fleet-connect,
+  agePlugins,
 }:
 let
   fleet-derive = writers.writePython3Bin "fleet-derive" {
@@ -26,7 +27,7 @@ let
 in
 writeShellApplication {
   name = "fleet-session";
-  runtimeInputs = [ fleet-derive sops tailcat util-linux coreutils gnugrep ];
+  runtimeInputs = [ fleet-derive sops tailcat util-linux coreutils gnugrep ] ++ agePlugins;
   text = ''
     rt=$1 flake=$2 host=$3 idgen=$4 tcgen=$5 region=$6 allowed=$7
     shift 7
@@ -48,7 +49,8 @@ writeShellApplication {
     install -m 600 "$id/ssh_host_ed25519_key" "$rt/extra/etc/ssh/"
     install -m 644 "$id/ssh_host_ed25519_key.pub" "$rt/extra/etc/ssh/"
     # What the machine's first-mile Tailcat server needs.
-    tr ',' '\n' <<<"$allowed" > "$id/tailcat/allow"
+    # The fleet's own client (derived from the seed), plus any extra clients from site.nix.
+    { cat "$id/tailcat/client.pub"; tr ',' '\n' <<<"$allowed" | grep -v '^$' || true; } > "$id/tailcat/allow"
     cp "$id/provision_key.pub" "$id/tailcat/authorized_keys"
 
     : > "$conn/routes"
@@ -58,7 +60,7 @@ writeShellApplication {
         ssh:*) a=''${r#ssh:}; a=''${a#*@}; p=22
                case "$a" in *:*) p=''${a##*:}; a=''${a%:*} ;; esac
                echo "tcp $a $p" ;;
-        tailcat:*) echo "tailcat ''${r#tailcat:}" ;;
+        tailcat:*) echo "tailcat ''${r#tailcat:} $id/tailcat/client.private.json" ;;
         *) echo "fleet: unknown route '$r'" >&2; exit 2 ;;
       esac
     done >> "$conn/routes"
@@ -68,7 +70,7 @@ writeShellApplication {
       timeout 10 unshare -rn tailcat serve --key="$id/tailcat/server.private.json" --allow=none 1 2>&1 \
         | grep -o 'tc[A-Za-z0-9_-]\{40,\}' | head -1 > "$rt/address" || true
       [ -s "$rt/address" ] || { echo "fleet: could not compute $host's Tailcat address" >&2; exit 1; }
-      echo "tailcat $(cat "$rt/address")" >> "$conn/routes"
+      echo "tailcat $(cat "$rt/address") $id/tailcat/client.private.json" >> "$conn/routes"
     fi
 
     cat > "$conn/ssh_config" <<EOF

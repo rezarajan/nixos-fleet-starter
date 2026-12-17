@@ -57,25 +57,32 @@ secrets/                     encrypted secrets (`set-secret` writes them)
 secrets/common.yaml.example  what the secrets look like, unencrypted
 ```
 
-Everything secret is encrypted with [sops](https://github.com/getsops/sops). `.sops.yaml` is
-generated for you.
+Everything secret is encrypted with [sops](https://github.com/getsops/sops). Its config is
+built by Nix and handed to sops through `SOPS_CONFIG`, so there is no `.sops.yaml` to keep.
+
+Bring your own age key: a plain one (`age-keygen -o <path>`), or one on a TPM, YubiKey,
+Ledger or other device through its age plugin. Point sops's standard variable at its key file:
+```bash
+export SOPS_AGE_KEY_FILE=<path-to-your-age-key-file>
+```
+For a hardware key, also name its plugin in `site.nix` (`secrets.agePlugins = [ "yubikey" ];`).
+That is the only change: Nix puts the plugin wherever sops runs.
 
 ### 2. Describe your fleet in `site.nix`
 
 | Set | How to get it |
 | --- | --- |
 | `timeZone` | e.g. `"Europe/London"` |
-| `secrets.admins` | your age key: `age-keygen -o ~/.config/sops/age/keys.txt`, then `age-keygen -y ~/.config/sops/age/keys.txt` |
+| `secrets.admins` | your age recipient (`age1...`): `age-keygen -y "$SOPS_AGE_KEY_FILE"`, or the one your plugin printed |
+| `secrets.agePlugins` | only for a hardware key: its plugin, e.g. `[ "yubikey" ]` or `[ "tpm" ]` |
 | `users.admin.sshKeys` | your SSH public key (`~/.ssh/id_ed25519.pub`) |
 | `access.tailcat.region` | a relay region near your machines: `tailcat genkey --region=list` |
-| `access.tailcat.allowedClients` | your Tailcat client key: `fleet tailcat-client` |
 | `wifi` | only for machines without a network cable: `office = { ssid = "Office Wi-Fi"; };` |
 | `users` | one entry per person |
 
 ### 3. Create the secrets
 
 ```bash
-fleet sync                                  # creates the fleet seed and .sops.yaml
 set-secret value tailscale-auth-key         # Tailscale admin > Settings > Keys: reusable, pre-approved, tagged
 set-secret password alice                   # once per person who logs in with a password
 set-secret value wifi-office                # once per Wi-Fi network in site.nix, if any
@@ -110,8 +117,9 @@ fleet install front-desk
 fleet install front-desk --via tailscale:its-current-name
 ```
 
-`fleet` records the PC's hardware, picks its disk, installs, checks that you can still get in,
-and only then removes the temporary access it used. Commit what it recorded in `hosts/`.
+`fleet` creates the fleet seed the first time, records the PC's
+hardware, picks its disk, installs, checks that you can still get in, and only then removes
+the temporary access it used. Commit what it recorded in `hosts/` and `secrets/`.
 
 ### 6. Day to day
 
@@ -210,4 +218,4 @@ docs/                tutorials, how-to guides, reference, explanation
 ```
 
 `nix flake check` evaluates an example machine, every boot loader, and the installer, and fails
-if real config (a `.sops.yaml`, secrets, or `extra/` keys) appears outside `template/`.
+if real config (secrets, or `extra/` keys) appears outside `template/`.

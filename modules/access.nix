@@ -29,6 +29,7 @@ let
   adminKeysFile = pkgs.writeText "fleet-admin-authorized-keys" (lib.concatStringsSep "\n" adminKeys + "\n");
 
   tailcat = lib.getExe pkgs.tailcat;
+  fallbackClients = lib.optional (cfg.tailcat.fleetClient != null) cfg.tailcat.fleetClient ++ cfg.tailcat.allowedClients;
   hardening = {
     # Tailcat runs in userspace (no TUN device), but its SSH sessions are root shells, so it
     # runs as root. Keep the service itself on a short leash.
@@ -110,9 +111,15 @@ in
         default = from [ "tailcat" "allowedClients" ] [ ];
         example = [ "nodekey:0123abcd..." ];
         description = ''
-          Tailcat client public keys allowed to connect (`tailcat genkey --client
-          --key=client-default` prints yours). Nobody else can reach the Tailcat server.
+          Extra Tailcat client public keys allowed to connect. Not needed for `fleet`: it
+          connects with the fleet's own client key (fleetClient), derived from the fleet seed.
         '';
+      };
+      fleetClient = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        internal = true;
+        description = "The fleet's Tailcat client public key, from hosts/<name>/identity.json (set by mkFleet).";
       };
     };
 
@@ -139,8 +146,8 @@ in
           message = "access.ssh is tailnet-only (lan = false) but access.tailscale is off, so nothing could reach it. Enable one of them.";
         }
         {
-          assertion = !(cfg.tailcat.provisioning || cfg.tailcat.fallback) || cfg.tailcat.allowedClients != [ ];
-          message = "access.tailcat needs allowedClients (your `tailcat printpub` key), or anyone holding the address could connect. Or turn access.tailcat.provisioning/fallback off.";
+          assertion = !cfg.tailcat.fallback || fallbackClients != [ ];
+          message = "access.tailcat.fallback needs this machine's identity recorded (hosts/<name>/identity.json, written by fleet install/image), so only the fleet's client can connect.";
         }
         {
           assertion = !(cfg.tailcat.provisioning || cfg.tailcat.fallback) || cfg.tailcat.region != null;
@@ -199,7 +206,7 @@ in
             tailcat
             "serve"
             "--key=/run/fleet-tailcat/fallback.private.json"
-            "--allow=${lib.concatStringsSep "," cfg.tailcat.allowedClients}"
+            "--allow=${lib.concatStringsSep "," fallbackClients}"
             "--ssh-authorized-keys=${adminKeysFile}"
             "ssh"
           ];

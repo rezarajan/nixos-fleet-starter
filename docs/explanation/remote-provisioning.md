@@ -78,7 +78,7 @@ sequenceDiagram
     participant Box as The machine
     participant Inst as Fleet installer (in RAM)
 
-    Note over You: fleet install front-desk<br/>Sync: seed, identity.json, .sops.yaml, re-encrypt.<br/>Derive the host's keys into a RAM folder.
+    Note over You: fleet install front-desk<br/>Sync: seed, identity.json, re-encrypt.<br/>Derive the host's keys into a RAM folder.
     alt Bare metal
         You->>Box: fleet image writes a USB stick, someone boots the machine from it
         Note over Box,Inst: the stick is already the fleet installer
@@ -169,8 +169,9 @@ opt-in `access.tailcat.fallback`, which stays dormant until every other path has
 works is how machines get locked out. `fleet` checks each enabled path from your laptop on
 its own, with no fallback, and only then removes the provisioning access.
 
-**Why is so much of this plain Nix?** What can be declared is declared: `.sops.yaml` is
-generated from Nix (`fleetMeta.sopsConfig`), the USB image is a Nix derivation, and the
+**Why is so much of this plain Nix?** What can be declared is declared: sops's config is
+built by Nix and passed as `SOPS_CONFIG` (no `.sops.yaml` in the repo), a missing secret
+fails the build (sops-nix), the USB image is a Nix derivation, and the
 connection helper is a Nix package. What is left imperative is only the part that cannot be
 declared: talking to machines, decrypting the seed, and writing the stick.
 

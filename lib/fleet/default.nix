@@ -1,7 +1,7 @@
 # The `fleet` command, assembled by Nix.
 #
 #   fleet <command> <host> [options]  runs  nix run .#legacyPackages.<system>.fleet.hosts.<host>.<command>
-#   fleet sync | tailcat-client       runs  nix run .#legacyPackages.<system>.fleet.<command>
+#   fleet sync                        runs  nix run .#legacyPackages.<system>.fleet.<command>
 #
 # Each machine's programs are built from its configuration (host.nix) out of small steps
 # (the other files here), so the procedure for a machine is decided by Nix, not at run time.
@@ -14,10 +14,10 @@
   hostNames,
   hasHostFile,
   admins,
-  sopsConfig,
   installer,
   installerImage,
-  wifiSecrets,
+  sopsConfigFile,
+  agePlugins,
 }:
 let
   inherit (pkgs) writeShellApplication;
@@ -27,7 +27,7 @@ let
     fleet-connect = call ./connect.nix { };
     fleet-derive = call ./derive.nix { };
     inherit (call ./on.nix { }) fleet-on fleet-wait;
-    fleet-session = call ./session.nix { inherit fleet-connect; };
+    fleet-session = call ./session.nix { inherit fleet-connect agePlugins; };
     fleet-provision = call ./provision.nix { inherit fleet-on; };
     fleet-switch = call ./switch.nix { inherit fleet-on fleet-wait fleet-provision; };
     fleet-record = call ./record.nix { inherit fleet-on; };
@@ -65,25 +65,28 @@ let
     ]
   ) hostNames;
 
-  # Fleet seed, each machine's public identity, .sops.yaml (declared in Nix:
-  # fleetMeta.sopsConfig) and the secrets derived per machine.
+  # Run by `fleet` before install, adopt and image: the fleet seed (random, created once, kept
+  # encrypted to the admins), each machine's public identity, and the secrets re-encrypted to it.
   sync = writeShellApplication {
     name = "fleet-sync";
-    runtimeInputs = [ steps.fleet-derive pkgs.sops pkgs.ssh-to-age pkgs.jq pkgs.git pkgs.coreutils pkgs.nix ];
+    runtimeInputs = [ steps.fleet-derive pkgs.sops pkgs.ssh-to-age pkgs.jq pkgs.git pkgs.coreutils pkgs.nix ] ++ agePlugins;
+    runtimeEnv.SOPS_CONFIG = sopsConfigFile;
     text = ''
       flake=''${FLEET_FLAKE:-$PWD}
-      ${lib.optionalString (admins == [ ]) ''echo "fleet: set secrets.admins in site.nix (age-keygen -y ~/.config/sops/age/keys.txt)" >&2; exit 1''}
+      # A runtime test, not a baked-in `exit`: shellcheck would call the rest unreachable.
+      admins=${toString (builtins.length admins)}
+      if [ "$admins" -eq 0 ]; then
+        echo "fleet: set secrets.admins in site.nix (your age recipient, age1...)" >&2
+        exit 1
+      fi
       seed=$flake/secrets/fleet.yaml common=$flake/secrets/common.yaml
       rt=$(mktemp -d "''${XDG_RUNTIME_DIR:-/tmp}/fleet.XXXXXX"); trap 'rm -rf "$rt"' EXIT
       track() { git -C "$flake" add --intent-to-add -- "$@"; }
 
       if [ ! -f "$seed" ]; then
-        cat > "$flake/.sops.yaml" <<'EOF'
-      ${sopsConfig}
-      EOF
         printf 'seed: %s\n' "$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')" \
           | sops encrypt --filename-override "$seed" --input-type yaml --output-type yaml /dev/stdin > "$seed.new"
-        mv "$seed.new" "$seed"; track "$seed" "$flake/.sops.yaml"
+        mv "$seed.new" "$seed"; track "$seed"
         echo "    ✓ created the fleet seed (secrets/fleet.yaml, admins only)" >&2
       fi
 
@@ -93,7 +96,8 @@ let
         pub=$id/ssh_host_ed25519_key.pub
         [ ! -f "$flake/extra/$host/etc/ssh/ssh_host_ed25519_key.pub" ] || pub=$flake/extra/$host/etc/ssh/ssh_host_ed25519_key.pub
         mkdir -p "$flake/hosts/$host"
-        jq -n --arg ssh "$(cut -d' ' -f1-2 "$pub")" --arg age "$(ssh-to-age < "$pub")" '{ssh: $ssh, age: $age}' > "$id/identity.json"
+        jq -n --arg ssh "$(cut -d' ' -f1-2 "$pub")" --arg age "$(ssh-to-age < "$pub")" \
+          --arg tailcat "$(cat "$id/tailcat/client.pub")" '{ssh: $ssh, age: $age, tailcatClient: $tailcat}' > "$id/identity.json"
         if ! cmp -s "$id/identity.json" "$flake/hosts/$host/identity.json"; then
           cp "$id/identity.json" "$flake/hosts/$host/identity.json"; track "$flake/hosts/$host/identity.json"
           echo "    ✓ recorded hosts/$host/identity.json" >&2
@@ -108,31 +112,11 @@ let
 
       # Who decrypts what, now that every identity is recorded (Nix declares it).
       nix eval --raw "$flake#fleetMeta.sopsConfig" > "$rt/sops.yaml"
-      if ! cmp -s "$rt/sops.yaml" "$flake/.sops.yaml"; then
-        cp "$rt/sops.yaml" "$flake/.sops.yaml"; track "$flake/.sops.yaml"
-        for f in "$seed" "$common"; do
-          [ ! -f "$f" ] || { sops updatekeys --yes "$f" >/dev/null 2>&1 && echo "    ✓ re-encrypted ''${f#"$flake"/}" >&2; }
-        done
-      fi
-
-      # A missing Wi-Fi passphrase would leave a machine without a network after the install,
-      # and the installer without its secrets. Key names are plain text in a sops file.
-      need() {
-        if [ ! -f "$common" ] || ! grep -q "^$1:" "$common"; then
-          echo "fleet: Wi-Fi network ''${1#wifi-} has no passphrase: set-secret value $1" >&2; exit 1
-        fi
-      }
-      ${lib.concatMapStrings (key: "need ${lib.escapeShellArg key}\n") wifiSecrets}
-    '';
-  };
-
-  tailcat-client = writeShellApplication {
-    name = "fleet-tailcat-client";
-    runtimeInputs = [ pkgs.tailcat pkgs.gnugrep ];
-    text = ''
-      tailcat genkey --list 2>/dev/null | grep -qx client-default || tailcat genkey --client --key=client-default >/dev/null
-      echo "Your Tailcat client key, for access.tailcat.allowedClients in site.nix:" >&2
-      tailcat printpub
+      for f in "$seed" "$common"; do
+        [ -f "$f" ] || continue
+        if ! out=$(SOPS_CONFIG=$rt/sops.yaml sops updatekeys --yes "$f" 2>&1); then echo "$out" >&2; exit 1; fi
+        case "$out" in *"synced with new keys"*) echo "    ✓ re-encrypted ''${f#"$flake"/}" >&2 ;; esac
+      done
     '';
   };
 
@@ -147,8 +131,7 @@ let
              fleet connect   <host> [--via <route>] [--user <name>]
              fleet address   <host>
              fleet bootstrap <host>
-             fleet sync
-             fleet tailcat-client
+             fleet sync      (install, adopt and image run it; see the docs for when else)
       routes: tailscale:<name>  ssh:[user@]<address>[:port]  tailcat:<address>
       option: --flake <dir> (default: the current directory)
       EOF
@@ -165,9 +148,10 @@ let
       done
       set -- "''${args[@]}"
       export FLEET_FLAKE=''${FLEET_FLAKE:-$PWD}
+      : "''${SOPS_AGE_KEY_FILE:?fleet: set SOPS_AGE_KEY_FILE to your age key file (sops standard variable)}"
       at="$FLEET_FLAKE#legacyPackages.${system}.fleet"
       case "''${1:-}" in
-        sync | tailcat-client) cmd=$1; shift; exec nix run "$at.$cmd" -- "$@" ;;
+        sync) shift; exec nix run "$at.sync" -- "$@" ;;
         install | adopt | image | connect | address | bootstrap)
           [ $# -ge 2 ] || usage
           cmd=$1 host=$2; shift 2
@@ -181,6 +165,6 @@ let
   };
 in
 {
-  inherit hosts sync tailcat-client dispatcher;
+  inherit hosts sync dispatcher;
   steps = steps;
 }
