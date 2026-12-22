@@ -60,13 +60,23 @@ let
       [ ];
   hostNames = lib.unique (builtins.attrNames hosts ++ dirHosts);
 
-  # A machine's architecture, if its entry in hosts.json declares one.
-  declared = name: hosts.${name}.system or null;
-  systemOf = name: if declared name != null then declared name else lib.head systems;
-  systemsOf = name: if declared name != null then [ (declared name) ] else systems;
-
   hostFile = name: file: hostsDir + "/${name}/${file}";
   hasHostFile = name: file: builtins.pathExists (hostFile name file);
+
+  # A machine is ready once its hardware is recorded (hosts/<name>/facter.json, by `fleet
+  # install`, or by you before `fleet adopt`): only then can it be built. Until then it has
+  # its `fleet` commands, but no system: it is left out of nixosConfigurations, packages and
+  # the Colmena hive, so `nix flake check` and `colmena apply` work while it waits.
+  isReady = name: hasHostFile name "facter.json";
+  readyNames = lib.filter isReady hostNames;
+
+  # A machine's architecture: what hosts.json declares, else what its hardware report says.
+  declared =
+    name:
+    hosts.${name}.system
+      or (if isReady name then (lib.importJSON (hostFile name "facter.json")).system or null else null);
+  systemOf = name: if declared name != null then declared name else lib.head systems;
+  systemsOf = name: if declared name != null then [ (declared name) ] else systems;
 
   specialArgs = { inherit secretsFile; };
 
@@ -122,10 +132,12 @@ let
       inherit system specialArgs;
       modules = modulesFor' name withFacts;
     };
-  nixosConfigurations = lib.genAttrs hostNames (name: configFor name (systemOf name) true);
+  # Every machine, ready or not: for its `fleet` commands and the settings check.
+  configurations = lib.genAttrs hostNames (name: configFor name (systemOf name) true);
+  nixosConfigurations = lib.genAttrs readyNames (name: configurations.${name});
 
   # Machines with no remote access path are operated in person; Colmena cannot reach them.
-  remoteHosts = lib.filter (name: nixosConfigurations.${name}.config.fleet.access.remote) hostNames;
+  remoteHosts = lib.filter (name: configurations.${name}.config.fleet.access.remote) readyNames;
 
   # One kexec installer for the whole fleet (x86_64: kexec and the USB image's boot files are).
   # It carries each machine's identity across kexec at run time, so it holds nothing
@@ -201,7 +213,6 @@ let
           pkgs
           lib
           system
-          nixosConfigurations
           hostNames
           hasHostFile
           admins
@@ -209,6 +220,7 @@ let
           installerImage
           ;
         inherit sopsConfigFile agePlugins;
+        nixosConfigurations = configurations;
         # Each machine as a fresh install would see it (without its recorded install facts):
         # a reinstall gets the configured boot loader, not the one recorded last time.
         freshConfigs = lib.genAttrs hostNames (name: (configFor name (systemOf name) false).config);
@@ -250,29 +262,41 @@ let
         '';
       };
 
-      # Each machine's system, for each architecture it may have (its own, if it declares one).
+      # Each ready machine's system, for each architecture it may have (its own, once known).
       machines = lib.listToAttrs (
         map (name: {
           inherit name;
-          value = if system == systemOf name then nixosConfigurations.${name} else configFor name system true;
-        }) (lib.filter (name: lib.elem system (systemsOf name)) hostNames)
+          value = if system == systemOf name then configurations.${name} else configFor name system true;
+        }) (lib.filter (name: lib.elem system (systemsOf name)) readyNames)
       );
+
+      # `nix flake check`, the test of an update (`nix flake update`, then this): every ready
+      # machine evaluates to a full system (nothing is built), and every machine's settings
+      # are real settings with valid values. A renamed setting warns here, naming the new one.
+      evalOnly = name: drv: pkgs.writeText name (builtins.unsafeDiscardOutputDependency drv.drvPath);
+      checks =
+        lib.mapAttrs' (
+          name: m: lib.nameValuePair "host-${name}" (evalOnly "host-${name}" m.config.system.build.toplevel)
+        ) (lib.filterAttrs (name: _: system == systemOf name) machines)
+        // {
+          settings = builtins.deepSeq (lib.mapAttrs (_: c: c.config.fleet) configurations) (
+            pkgs.writeText "settings" "ok"
+          );
+        };
     in
     {
+      inherit checks;
       packages =
-        assert lib.assertMsg (lib.all
-          (
-            n:
-            !(builtins.elem n [
-              "fleet"
-              "set-secret"
-              "installer"
-              "installerBoot"
-              "installerImage"
-            ])
-          )
-          (builtins.attrNames machines)
-        ) "a machine cannot be named fleet, set-secret or installer*: they are packages too";
+        assert lib.assertMsg (lib.all (
+          n:
+          !(builtins.elem n [
+            "fleet"
+            "set-secret"
+            "installer"
+            "installerBoot"
+            "installerImage"
+          ])
+        ) hostNames) "a machine cannot be named fleet, set-secret or installer*: they are packages too";
         lib.mapAttrs (_: m: m.config.system.build.toplevel) machines
         // {
           inherit installer installerBoot installerImage;
@@ -280,7 +304,11 @@ let
           set-secret = setSecret;
         };
       # `nix run .#fleet.hosts.<host>.install` and friends; `fleet` dispatches to these.
-      legacyPackages.fleet = { inherit (fleetCommand) hosts sync steps; };
+      # sopsConfig: who decrypts what, read again by `fleet sync` after it records an identity.
+      legacyPackages.fleet = {
+        inherit (fleetCommand) hosts sync steps;
+        inherit sopsConfig;
+      };
       # `nix run .#fleet`, or just `nix run` in the fleet repo.
       apps = rec {
         fleet = {
@@ -314,11 +342,6 @@ in
 {
   inherit nixosConfigurations;
 
-  # sops's config: the admins decrypt everything; each machine also decrypts the common
-  # secrets, with its identity (hosts/<name>/identity.json). `fleet sync` reads it after
-  # recording a new identity, to re-encrypt the secrets to it.
-  fleetMeta = { inherit sopsConfig; };
-
   # `colmena apply` uses this. Same nixpkgs and module list as above, so both build the same
   # system; only the built-in NixOS manual differs (it lists Colmena's deployment.* options).
   colmenaHive = colmena.lib.makeHive (
@@ -343,6 +366,7 @@ in
   );
 
   packages = each (x: x.packages);
+  checks = each (x: x.checks);
   legacyPackages = each (x: x.legacyPackages);
   apps = each (x: x.apps);
   devShells = each (x: {

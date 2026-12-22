@@ -35,13 +35,17 @@ The machines are the names in `hosts.json`, plus any directory in `hosts/` with 
 
 | Output | What it is |
 | --- | --- |
-| `nixosConfigurations`, `colmenaHive` | Every machine, for `nixos-rebuild` and `colmena` |
-| `packages.<system>.<machine>` | The machine's system (`toplevel`), for every architecture in `systems`, or only its own if it sets `system`. `nix flake show` only evaluates it: nothing is built or fetched |
+| `nixosConfigurations`, `colmenaHive` | Every installed machine (its hardware is recorded in `hosts/<name>/facter.json`), for `nixos-rebuild` and `colmena` |
+| `packages.<system>.<machine>` | An installed machine's system (`toplevel`), for its own architecture: `system` if it sets one, else its hardware report's. `nix flake show` only evaluates it: nothing is built or fetched |
+| `checks.<system>` | `nix flake check`: `host-<machine>` evaluates each installed machine to its full system (nothing is built); `settings` evaluates every machine's settings, installed or not |
 | `packages.<system>.installer` | The fleet's kexec installer (x86_64 only) |
 | `packages.<system>.installerBoot`, `installerImage` | The installer as a Limine USB image, without any machine's identity. `fleet image` adds that |
 | `packages.<system>.fleet`, `set-secret` | The CLI and the secrets helper |
 | `apps.<system>.fleet`, `devShells.<system>.default` | `nix run .#fleet`, and the dev shell |
-| `fleetMeta.sopsConfig` | sops's config, read by `fleet sync` (tools get it as `SOPS_CONFIG`) |
+| `legacyPackages.<system>.fleet` | Each machine's `fleet` programs (`hosts.<machine>.install`, ...), and `sopsConfig`, sops's config, read again by `fleet sync` (tools get it as `SOPS_CONFIG`) |
+
+A machine you added but have not installed has its `fleet` programs, but no system yet: it
+needs its hardware report first. So `nix flake check` and `colmena apply` work while it waits.
 
 ## Settings
 
@@ -62,7 +66,7 @@ files by hand. A misspelled setting or a wrong value stops the build, naming it.
 | `users` | `{}` | Every account, on every machine. See below |
 | `wifi` | `{}` | Wi-Fi networks the machines and the fleet installer join at boot: `"office": { "ssid": "Office Wi-Fi" }` (and `"hidden": true` if it is). Passphrase: the secret `wifi-<name>`. WPA2/WPA3-Personal only. A machine's own `wifi` replaces the list (`{}` for none); the installer joins `site.json`'s |
 | `access.*` | | How a machine is reached. See [Access settings](access.md) |
-| `system` | every `systems` entry | A machine's CPU architecture: `x86_64-linux` or `aarch64-linux`. Picks which system `nix flake show` lists and the machine is built as. `fleet install` and `fleet adopt` check the real machine (`uname -m`) first |
+| `system` | its hardware report's, else every `systems` entry | A machine's CPU architecture: `x86_64-linux` or `aarch64-linux`. Picks which system `nix flake show` lists and the machine is built as. `fleet install` and `fleet adopt` check the real machine (`uname -m`) first |
 | `disk.manage` | `true` | Partition and format the disk (`fleet install`). `false` keeps the existing disks (`fleet adopt`) |
 | `disk.device` | the largest internal disk | The disk to wipe. Chosen from the hardware report: USB disks are ignored, a `/dev/disk/by-id/...` path is preferred, and a tie for largest is an **error** (set it yourself) |
 | `disk.encrypt` | `true` | LUKS2 on the root filesystem. Turn off on machines nobody can type a passphrase into |
@@ -91,8 +95,15 @@ password is locked.
 
 ## Updates never break the repo
 
-`fleet update` is `nix flake update fleet`, a check that every installed machine still
-evaluates, and an offer to deploy. Nothing in the repo has to change, because the template
+An update is two commands, and changes only `flake.lock`:
+
+```bash
+nix flake update        # or: nix flake update fleet (the template, with its nixpkgs)
+nix flake check         # every installed machine evaluates; every setting is valid
+colmena apply           # when you are happy with it
+```
+
+`fleet update` runs the same three. Nothing in the repo has to change, because the template
 keeps one contract with every repo made from it:
 
 - **`flake.nix` never changes.** mkFleet decides the file names.
@@ -102,8 +113,15 @@ keeps one contract with every repo made from it:
   working with `lib.mkRenamedOptionModule` (the build warns, naming the file and the new name:
   change it with `fleet set`), or says what to do instead with `lib.mkRemovedOptionModule`.
 
+- **A machine's keys never change.** They are derived from the fleet seed; every release must
+  derive the same keys from the same seed, or machines would lose their identity, secrets
+  and Tailcat address.
+
 The template's `checks` hold it to that: `tests/fleet/` is a fleet repo from the first
-release, and every release must evaluate it unchanged.
+release, and every release must evaluate it unchanged, and pass its own `nix flake check`;
+`tests/identity/` holds the keys a fixed seed derives. What you write in Nix
+(`hosts/<name>/default.nix`, `modules`) is yours: NixOS's own renames reach it on a new NixOS
+release, and `nix flake check` names them.
 
 ## Secrets (`secrets/common.yaml`)
 

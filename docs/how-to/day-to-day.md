@@ -6,7 +6,7 @@
 
 ```bash
 colmena apply --on front-desk        # one machine
-colmena apply                        # all machines (in-person-only ones are skipped)
+colmena apply                        # all installed machines (in-person-only ones are skipped)
 colmena exec --on @workstations -- uptime
 ```
 Machines that are switched off catch up at the next deploy.
@@ -15,6 +15,10 @@ Machines that are switched off catch up at the next deploy.
 
 ```bash
 fleet update                         # the fleet template and its nixpkgs, checked, then deploy
+```
+or, the same by hand:
+```bash
+nix flake update && nix flake check && colmena apply
 ```
 It changes only `flake.lock`. Read the template's changes before deploying. If a setting was
 renamed, the check warns with its new name: change it with `fleet set`

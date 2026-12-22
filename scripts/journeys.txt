@@ -7,15 +7,16 @@
 #   ! once                                  forget this journey's answers when it is done
 #   A confirmation is a question too (`choose no yes`), so the summary shows it and you can go
 #   back to it; its step refuses unless it is yes.
-#   <title> | <command>                     a step: one shell line, run in the sandbox
+#   <title> | <command>                     a step: one shell line, run in the fleet repo
 # A command starting with `sudo ` runs as root. $FLEET_WS is the workspace (git ignores it).
+# Steps run the same commands you would type: nix, fleet, colmena, set-secret.
 # `fleet-config` (scripts/fleet-config.sh) changes the settings in site.json and hosts.json:
 # every setting in modules/options.nix.
 
 ## new | Create a fleet repo from the template (not needed if you are in one: made with nix flake new)
 ? dir | Folder for the new fleet repo
 ? vcs | Version control | choose git jj
-Create $dir from the template | nix flake new -t github:rezarajan/nixos-fleet-starter "$dir"
+Create $dir from the template | nix flake new -t "$FLEET_TEMPLATE_REF" "$dir"
 Start $vcs in it | cd "$dir" && if [ "$vcs" = jj ]; then jj git init --colocate && jj status; else git init -q && git add -A; fi
 What next | gum style "Next: cd $dir && nix run, then setup"
 
@@ -31,8 +32,8 @@ Start $vcs | if [ "$vcs" = jj ]; then jj git init --colocate && jj status; else 
 ? people | People who log in with a password: user names, space-separated (blank for none)
 ? wifi | Wi-Fi network (SSID) for machines without a cable (blank for none)
 Version control is started (init) | [ -e .git ] || [ -d .jj ] || { echo "Nix only sees files that version control knows: run init first" >&2; exit 1; }
-Your age key (made if new) | [ -e "$key" ] || age-keygen -o "$key"
-Your SSH key (made if new) | [ -e "$sshkey" ] || ssh-keygen -t ed25519 -f "$sshkey" -C "fleet admin"
+Your age key (made if new) | [ -e "$key" ] || { mkdir -p "$(dirname "$key")" && age-keygen -o "$key"; }
+Your SSH key (made if new) | [ -e "$sshkey" ] || { mkdir -p -m 700 "$(dirname "$sshkey")" && ssh-keygen -t ed25519 -f "$sshkey" -C "fleet admin"; }
 Time zone | fleet-config apply fleet-wide timeZone "set $timezone"
 Your key may decrypt the secrets | fleet-config apply fleet-wide secrets.admins "add $(age-keygen -y "$key")"
 Your SSH key logs in to the admin account | fleet-config apply "user admin" sshKeys "add $sshkey.pub"
@@ -147,15 +148,16 @@ Describe it in hosts/$host (you) | gum confirm "Described in hosts/$host/default
 Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 Adopt $host | fleet adopt "$host" ${via:+--via "$via"}
 
-## deploy | Deploy changes to the machines
+## deploy | Deploy changes to the machines (those installed: their hardware is recorded)
 ? on | Machines to deploy, comma-separated (blank: all)
 Deploy | colmena apply ${on:+--on "$on"}
 
-## update | Update the fleet template, check the machines with it, then deploy if you say so
+## update | Update the fleet template, check every machine with it, then deploy if you say so
 ! once
 ? deploy | Deploy to the machines once the check passes? | choose no yes
-Update the fleet template | nix flake update fleet
-Check that every installed machine evaluates (a renamed setting warns: change it with fleet set) | for h in $(fleet-config names machines); do [ ! -e "hosts/$h/facter.json" ] || { nix eval --raw ".#nixosConfigurations.$h.config.system.build.toplevel.drvPath" >/dev/null && echo "$h: ok"; } || exit 1; done
+Update the fleet template (flake.lock) | nix flake update fleet
+Check every machine with it (a renamed setting warns: change it with fleet set) | nix flake check
+Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 Deploy (if you said so) | if [ "$deploy" = yes ]; then colmena apply; fi
 
 ## connect | Open a shell on a machine

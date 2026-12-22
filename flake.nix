@@ -143,22 +143,34 @@
               ]
           );
           installer = drv "installer" example.packages.${system}.installer;
-          # The template's settings are all real settings, with valid values.
+          # The template's settings are all real settings, with valid values. Its machine has no
+          # hardware yet: it has its fleet commands, but no system for Nix or Colmena to build.
           template =
             let
-              t = (mkFleet { root = ./template; }).nixosConfigurations.example-pc.config.fleet;
+              t = mkFleet { root = ./template; };
             in
-            builtins.deepSeq [
-              t.timeZone
-              t.locale
-              t.keyboardLayout
-              t.deployUser
-              t.users
-              t.wifi
-              t.access
-              t.secrets
-              t.disk.encrypt
-            ] (pkgs.writeText "template" "ok");
+            assert t.nixosConfigurations == { } && !(t.packages.${system} ? example-pc);
+            assert t.legacyPackages.${system}.fleet.hosts ? example-pc;
+            t.checks.${system}.settings;
+          # The fleet repo's own `nix flake check`, as a fleet repo runs it after an update.
+          example-checks = pkgs.linkFarm "example-checks" example.checks.${system};
+          # Every machine's keys are derived from the fleet seed: an update (of this repo, nixpkgs,
+          # python's cryptography or ssh-to-age) must derive the very same ones, or every machine
+          # loses its identity, its secrets and its Tailcat address.
+          identity =
+            pkgs.runCommand "identity"
+              {
+                nativeBuildInputs = [
+                  example.legacyPackages.${system}.fleet.steps.fleet-derive
+                  pkgs.ssh-to-age
+                ];
+              }
+              ''
+                mkdir id && printf '%064d\n' 0 | sed 's/0/a/g' | fleet-derive pc 1 1 301 id
+                { cat id/ssh_host_ed25519_key.pub; ssh-to-age <id/ssh_host_ed25519_key.pub
+                  cat id/provision_key.pub id/tailcat/client.pub id/tailcat/server.private.json; echo; } >got
+                diff -u ${./tests/identity/expected} got && touch $out
+              '';
           inherit guide; # builds fleet-ask, whose tests press keys on its forms
 
           # Every setting `fleet set` offers, with every value it offers (tests/settings.sh).
@@ -239,6 +251,6 @@
       # For working on the template itself.
       devShells.${system}.default = example.devShells.${system}.default;
 
-      formatter.${system} = pkgs.nixfmt-rfc-style;
+      formatter.${system} = pkgs.nixfmt;
     };
 }

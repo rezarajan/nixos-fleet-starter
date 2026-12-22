@@ -1,42 +1,40 @@
 # Guided `fleet [<journey>] [name=value ...] [--yes] [--fresh]`: answer, check the summary, run.
-# Journeys are data (journeys.txt); answers and progress live in the git-ignored workspace, so
-# runs resume. Steps run in bubblewrap, with a clean environment and Nix-store programs only.
+# Journeys are data (journeys.txt). Each journey keeps its answers and progress in the
+# git-ignored workspace, so a run resumes where it stopped. Steps run in the fleet repo with a
+# clean environment and Nix-store programs only (FLEET_GUIDE_PATH replaces PATH); your own
+# configuration (Nix, git, jj, ssh, sops) is used as it is.
 # A journey with a `! once` line forgets its answers when it is done, so the next run asks again.
 export PATH=$FLEET_GUIDE_PATH J=$FLEET_GUIDE_JOURNEYS
 die() { gum log --level error "$*"; exit 1; }
 d=$PWD
 while [ "$d" != / ] && [ ! -f "$d/site.json" ]; do d=$(dirname "$d"); done
 if [ -f "$d/site.json" ]; then ROOT=$d WS=$d/.fleet-guide; else ROOT=$PWD WS=${XDG_STATE_HOME:-$HOME/.local/state}/fleet-guide; fi
-A=$WS/answers && mkdir -p "$WS/xdg" "$WS/run" "$WS/tmp" && echo '*' >"$WS/.gitignore" && touch "$A"
-# One line when the fleet template upstream has moved on from the commit flake.lock pins.
-if [ -t 1 ] && [ -f "$ROOT/flake.lock" ]; then
-  read -r url ref rev < <(jq -r '.nodes[.nodes.root.inputs.fleet // empty] // empty | select(.locked.type == "github" and .original.rev == null)
-    | "https://github.com/\(.locked.owner)/\(.locked.repo) \(.original.ref // "HEAD") \(.locked.rev)"' "$ROOT/flake.lock") || true
-  new=$(GIT_TERMINAL_PROMPT=0 timeout 5 git ls-remote "${url:-}" "${ref:-}" 2>/dev/null | cut -f1 | head -1) || true
-  [ -z "$new" ] || [ "$new" = "${rev:-}" ] || gum log --level info "The fleet template has changes upstream: fleet update"
+mkdir -p "$WS" && echo '*' >"$WS/.gitignore"
+# Answers were once one file for every journey: setup's keys are what the others used from it.
+if [ -f "$WS/answers" ]; then
+  mv "$WS/answers" "$WS/answers.old" && mkdir -p "$WS/answers"
+  grep -E '^(key|sshkey)=' "$WS/answers.old" >"$WS/answers/setup" || true
 fi
+mkdir -p "$WS/answers"
 get() { sed -n "s/^$1=//p" "$A" | tail -1; }
 put() { { grep -v "^$1=" "$A" || true; printf '%s=%s\n' "$1" "$2"; } >"$A.new"; mv "$A.new" "$A"; }
+key() { sed -n 's/^key=//p' "$WS/answers/setup" 2>/dev/null | tail -1; } # your age key, from setup
 
-# sandbox LINE [NAME=VALUE...]: only Nix-store programs, a clean environment; read-only except
-# the repo, the workspace (where tools keep their state) and the folders of your keys (to make
-# new ones). The answers are its variables; NAME=VALUE ones come last, so they win.
-sandbox() {
-  local line=$1 e=(--clearenv --setenv HOME "$HOME" --setenv TERM xterm-256color --setenv LANG "${LANG:-C.UTF-8}"
-    --setenv TMPDIR "$WS/tmp" --setenv XDG_RUNTIME_DIR "$WS/run" --setenv FLEET_WS "$WS"
-    --setenv NIX_CONFIG "experimental-features = nix-command flakes") x n v
+# run LINE [NAME=VALUE...]: a step, in the repo, with only Nix-store programs and a clean
+# environment: what the tools need to find your configuration, and the answers as variables
+# (NAME=VALUE ones last, so they win).
+run() {
+  local line=$1 e=(PATH="$PATH" HOME="$HOME" TERM="${TERM:-xterm-256color}" LANG="${LANG:-C.UTF-8}" FLEET_WS="$WS"
+    "NIX_CONFIG=${NIX_CONFIG:+$NIX_CONFIG$'\n'}extra-experimental-features = nix-command flakes") x n v k
   shift
-  local key=${SOPS_AGE_KEY_FILE:-$(get key)}
-  for x in config cache state data; do e+=(--setenv "XDG_${x^^}_HOME" "$WS/xdg/$x"); done
-  for x in PATH "${!FLEET_@}" SSH_AUTH_SOCK; do [ -z "${!x:-}" ] || e+=(--setenv "$x" "${!x}"); done
-  while IFS='=' read -r n v; do [ -z "$n" ] || e+=(--setenv "$n" "$v"); done < <(cat "$A"; printf '%s\n' "$@")
-  [ -z "$key" ] || e+=(--setenv SOPS_AGE_KEY_FILE "$key")
-  for x in "$key" "$(get sshkey)"; do [ -z "$x" ] || { x=$(dirname "$x"); mkdir -p "$x"; e+=(--bind "$x" "$x"); }; done
-  bwrap --ro-bind / / --dev /dev --proc /proc --bind "$ROOT" "$ROOT" --bind "$WS" "$WS" \
-    --tmpfs "$WS/run" "${e[@]}" --die-with-parent --chdir "$ROOT" -- "$BASH" -c "$line"
+  for x in USER LOGNAME TMPDIR SSH_AUTH_SOCK "${!XDG_@}" "${!FLEET_@}" "${!SOPS_@}"; do [ -z "${!x:-}" ] || e+=("$x=${!x}"); done
+  k=${SOPS_AGE_KEY_FILE:-$(key)}
+  [ -z "$k" ] || e+=("SOPS_AGE_KEY_FILE=$k")
+  while IFS='=' read -r n v; do [ -z "$n" ] || e+=("$n=$v"); done < <(cat "$A"; printf '%s\n' "$@")
+  (cd "$ROOT" && env -i "${e[@]}" "$BASH" -c "$line")
 }
-# `fleet-guide --list LINE NAME=VALUE...`: the lines of a list question, for fleet-ask.
-if [ "${1:-}" = --list ]; then shift; sandbox "$@" 2>&1; exit 0; fi
+# `fleet-guide --list JOURNEY LINE NAME=VALUE...`: the lines of a list question, for fleet-ask.
+if [ "${1:-}" = --list ]; then A=$WS/answers/$2; touch "$A"; shift 2; run "$@" 2>&1; exit 0; fi
 
 journey="" yes="" fresh="" sets=()
 for a in "$@"; do case $a in --yes) yes=1 ;; --fresh) fresh=1 ;; *=*) sets+=("$a") ;; *) journey=$a ;; esac; done
@@ -47,6 +45,7 @@ body=$(awk -v j="$journey" '/^## /{on=($2==j); next} on && NF && !/^#/' "$J")
 mapfile -t steps < <(grep -v '^[?!] ' <<<"$body")
 mapfile -t asks < <(grep '^? ' <<<"$body")
 once=$(grep -c '^! once' <<<"$body" || true)
+A=$WS/answers/$journey && touch "$A"
 P=$WS/$journey.$(cksum <<<"$body" | cut -d' ' -f1).done # progress belongs to this exact journey
 [ -z "$fresh" ] || rm -f "$P"
 progress() { cat "$P" 2>/dev/null || echo 0; }
@@ -62,7 +61,7 @@ form() {
       {name: $name, question: ($q | gsub("^ +| +$"; "")), value: $value} + ($how | gsub("^ +| +$"; "")
         | if startswith("choose") then {how: "choose", options: (.[6:] | split(" ") | map(select(. != "")))}
           elif startswith("filter") then {how: "filter", cmd: .[7:]} else {how: "input"} end)'
-  done | jq -s . | FLEET_ASK_LIST="$0 --list" fleet-ask) || exit 0 # left with ctrl+c
+  done | jq -s . | FLEET_ASK_LIST="$0 --list $journey" fleet-ask) || exit 0 # left with ctrl+c
   while IFS='=' read -r n v; do [ -z "$n" ] || put "$n" "$v"; done <<<"$r"
 }
 declare -A Q K
@@ -96,12 +95,10 @@ for s in "${steps[@]}"; do
   gum style --foreground 212 "▸ $(title "$s")"; s=${s#* | }; gum style --faint "  ${s:0:100}"
   if [[ $s == "sudo "* ]]; then # needs root: the system's sudo, with Nix-store programs
     for x in /run/wrappers/bin/sudo /usr/bin/sudo; do [ -x "$x" ] && break; done; mapfile -t av <"$A"
-    "$x" env -i PATH="$PATH" FLEET_WS="$WS" "${av[@]}" "$BASH" -c "${s#sudo }"
-  else sandbox "$s"; fi || die "step $i failed. Fix the cause, then run: fleet $journey"
+    (cd "$ROOT" && "$x" env -i PATH="$PATH" FLEET_WS="$WS" "${av[@]}" "$BASH" -c "${s#sudo }")
+  else run "$s"; fi || die "step $i failed. Fix the cause, then run: fleet $journey"
   echo "$i" >"$P"
 done
 rm -f "$P"
-if [ "$once" -gt 0 ]; then
-  for q in "${asks[@]}"; do IFS='|' read -r n _ <<<"${q#? }"; { grep -v "^${n// /}=" "$A" || true; } >"$A.new"; mv "$A.new" "$A"; done
-fi
+[ "$once" -eq 0 ] || rm -f "$A"
 gum style --foreground 212 "Done: $journey"

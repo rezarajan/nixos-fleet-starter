@@ -21,7 +21,7 @@ run init vcs=jj
 cd "$HOME" && run new dir=my-fleet vcs=git && cd my-fleet
 [ -d .git ] || fail "new did not start git"
 
-"$FLEET_SEED_TAILCAT" .fleet-guide/xdg/cache # its relay regions, offline
+"$FLEET_SEED_TAILCAT" "$HOME/.cache" # its relay regions, offline
 printf '%s\n' tskey-first pw-alice pw-alice wifi-pass |
   run setup "key=$key" "sshkey=$HOME/.ssh/id_ed25519" timezone=America/New_York region=301 people=alice wifi=Office
 run add host=pc encrypt=no

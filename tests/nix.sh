@@ -5,7 +5,7 @@ case "${1:-} ${2:-}" in
   "flake new") dir=${!#} && cp -r "$FLEET_TEMPLATE" "$dir" && chmod -R u+w "$dir" ;;
   "run .#set-secret")
     shift 3
-    cfg=$FLEET_WS/tmp/sops.yaml
+    cfg=$(mktemp)
     jq -r '"creation_rules:", "  - path_regex: secrets/[^/]+\\.yaml$", "    key_groups:", "      - age:",
       (.secrets.admins[] | "          - " + .)' site.json >"$cfg"
     SOPS_CONFIG=$cfg exec set-secret "$@" ;;

@@ -1,0 +1,5 @@
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID4NsjQaTCKwiLmqfmRir/LbpkGKd/k/A4jU4yyPD5Ow pc
+age1sfzyaytq07mxyrzjk9hj04lmhvrp7yhvg3kh2f0k6qh3dz2aw9ls06cgv7
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP6nhqWLjljvVThi5NwnmlzmP7Gs8CJbyF1W5k7pY62Q fleet-provision-pc
+nodekey:4cfb32f9b89b52f3dc479c60333b96f8be23744c9483eacfdb65ace8129b2b63
+{"Private": "privkey:c0764985006efbc530acf4a78f43af30f895531c643e06fc3d6d77288d9d33f7", "Public": {"PresharedKey": "psk:abcd28fff0d47b91f8098d1b92e6936339d55e8392b82144ef869d78b576ad59", "RegionID": 301}}

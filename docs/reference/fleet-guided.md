@@ -13,8 +13,8 @@ Outside the dev shell, `nix run` in the fleet repo (`nix run . -- install host=f
 repo's own `fleet`, starting version control first if the repo has none; anywhere else it runs
 `new`.
 
-When it starts in a fleet repo, `fleet` says on one line if the template upstream has moved
-on from the commit `flake.lock` pins (`git ls-remote`; silent when offline).
+Guided `fleet` only runs commands you could type yourself (`nix`, `fleet`, `colmena`,
+`set-secret`, `fleet-config`) on the repo's files. Use it, the plain commands, or both.
 
 ## How a journey runs
 
@@ -50,34 +50,34 @@ it is on the form and in the summary, and its step refuses unless the answer is 
 | `secret` | Stores any secret the fleet needs (lists which are missing) |
 | `install`, `usb`, `reach`, `adopt` | Puts it on the hardware. `usb` writes the stick for you (through `sudo`) |
 | `deploy`, `connect` | Day to day |
-| `update` | Updates the fleet template (`nix flake update fleet`), checks that every installed machine evaluates with it, then deploys if you said so. Nothing in the repo changes ([why](fleet-repo.md#updates-never-break-the-repo)) |
+| `update` | Updates the fleet template (`nix flake update fleet`), runs `nix flake check` (every installed machine evaluates, every setting is valid), then deploys if you said so. Only `flake.lock` changes ([why](fleet-repo.md#updates-never-break-the-repo)) |
 
 Each journey is a few lines in [`scripts/journeys.txt`](../../scripts/journeys.txt): its
 questions (typed, a list, or a searchable list), then its steps, each a title and one shell
 line. Read it to see exactly what a journey runs, or add your own.
 
-A journey marked `! once` forgets its answers when done, so the next run asks again. A list
-line ending in `…` is typed: pick it, then type the value.
+Each journey keeps its own answers, so one journey's answers never turn up in another's form.
+A journey marked `! once` forgets its answers when done, so the next run asks again. The
+others (`setup`, `install`, `deploy`, ...) keep them for next time, where you can change
+them in the summary. A list line ending in `…` is typed: pick it, then type the value.
 
 ## Where things go
 
 Everything the guide keeps is in the workspace `.fleet-guide/` of your fleet repo (its own
-`.gitignore` keeps it out of git): `answers`, progress, USB images, bootstrap commands. Outside
-a fleet repo it is `$XDG_STATE_HOME/fleet-guide`.
+`.gitignore` keeps it out of git): `answers/<journey>`, progress, USB images, bootstrap
+commands. Outside a fleet repo it is `$XDG_STATE_HOME/fleet-guide`. Deleting it only forgets
+answers and progress.
 
-## The sandbox
+## How a step runs
 
-Every step runs in [bubblewrap](https://github.com/containers/bubblewrap):
+Each step is one shell line, run in the fleet repo:
 
-- **Programs from the Nix store only.** The guide and its steps never use your `PATH`
-  ([`lib/guide.nix`](../../lib/guide.nix)).
-- **A clean environment.** Steps get only your answers, `HOME`, `SOPS_AGE_KEY_FILE` (or the
-  `key` answer) and `SSH_AUTH_SOCK`.
-- **Read-only, except the fleet repo and the workspace.** Tools keep their config, caches and
-  state in the workspace (`XDG_*_HOME`), never in your home folder. Your keys are read where
-  they are.
+- **With programs from the Nix store only.** The guide and its steps never use your `PATH`
+  ([`lib/guide.nix`](../../lib/guide.nix)), so they run the same everywhere.
+- **With a clean environment:** your answers, and what the tools need to find your own
+  configuration: `HOME`, the `XDG_*` folders, `SSH_AUTH_SOCK`, `SOPS_*` (`SOPS_AGE_KEY_FILE`
+  defaults to `setup`'s `key` answer) and `NIX_CONFIG` (flakes are turned on for the step).
+  Your Nix, git, jj and SSH settings apply, as they do when you type the commands.
 
-- **Your keys' folders are writable too**, so `setup` can make new keys there.
-
-Writing a USB stick needs root: that one step runs through the system's `sudo` (with
-Nix-store programs), outside the sandbox.
+Writing a USB stick needs root: that one step runs through the system's `sudo`, with the
+same Nix-store programs.

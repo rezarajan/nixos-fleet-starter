@@ -121,7 +121,7 @@ let
       EOF
 
       # Who decrypts what, now that every identity is recorded (Nix declares it).
-      nix eval --raw "$flake#fleetMeta.sopsConfig" > "$rt/sops.yaml"
+      nix eval --raw "$flake#legacyPackages.${system}.fleet.sopsConfig" > "$rt/sops.yaml"
       for f in "$seed" "$common"; do
         [ -f "$f" ] || continue
         if ! out=$(SOPS_CONFIG=$rt/sops.yaml sops updatekeys --yes "$f" 2>&1); then echo "$out" >&2; exit 1; fi
@@ -160,7 +160,11 @@ let
       done
       set -- "''${args[@]}"
       export FLEET_FLAKE=''${FLEET_FLAKE:-$PWD}
-      : "''${SOPS_AGE_KEY_FILE:?fleet: set SOPS_AGE_KEY_FILE to your age key file (sops standard variable)}"
+      # Your age key, where sops looks for it: SOPS_AGE_KEY_FILE, or sops's own default file.
+      if [ -z "''${SOPS_AGE_KEY_FILE:-}''${SOPS_AGE_KEY:-}" ] && [ ! -f "''${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt" ]; then
+        echo "fleet: no age key: set SOPS_AGE_KEY_FILE to your age key file (sops's standard variable)" >&2
+        exit 1
+      fi
       at="$FLEET_FLAKE#legacyPackages.${system}.fleet"
       case "''${1:-}" in
         sync) shift; exec nix run "$at.sync" -- "$@" ;;

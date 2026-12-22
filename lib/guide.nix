@@ -1,11 +1,12 @@
 # The guided side of `fleet` (scripts/fleet-guide.sh, scripts/journeys.txt). It and every step
 # it runs use only the programs below and in `tools`, from the Nix store: FLEET_GUIDE_PATH
 # replaces PATH. `tools` is what a fleet repo adds (its fleet, set-secret, colmena); `nix` is
-# replaced only in the journey tests (tests/journeys.sh).
+# replaced only in the journey tests (tests/journeys.sh). `template` is what `new` starts from.
 {
   pkgs,
   tools ? [ ],
   nix ? pkgs.nix,
+  template ? "github:rezarajan/nixos-fleet-starter",
 }:
 let
   inherit (pkgs) lib;
@@ -124,7 +125,6 @@ pkgs.writeShellApplication {
       with pkgs;
       [
         gum
-        bubblewrap
         git
         jujutsu
         age
@@ -148,6 +148,7 @@ pkgs.writeShellApplication {
       ++ tools
     );
     FLEET_ZONES = "${pkgs.tzdata}/share/zoneinfo"; # time zones, for `fleet setup`
+    FLEET_TEMPLATE_REF = template;
   };
   text = builtins.readFile ../scripts/fleet-guide.sh;
   passthru = { inherit fleetConfig settings; };

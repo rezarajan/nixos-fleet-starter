@@ -14,8 +14,8 @@ colmena apply                                  # later: update every machine
 
 This repo holds the machinery (installer, `fleet` command, desktop setup) and a starting point
 for your own fleet repo. **Your fleet lives in a private repo** made from it; it holds no real
-machines, keys or secrets itself. You get updates with `fleet update`, and your repo never
-has to change for one.
+machines, keys or secrets itself. You get updates with `nix flake update`, checked by
+`nix flake check`, and your repo never has to change for one.
 
 | | |
 | --- | --- |
@@ -54,8 +54,8 @@ After that, `nix run` in the repo is `fleet`: with no command it is the menu, an
 `nix run . -- install front-desk` runs any command below. `nix develop` gives a shell with
 `fleet`, `set-secret`, `colmena`, `sops` and `tailcat`. Guided `fleet` asks a journey's
 questions on one form (shift+tab goes back to any of them), shows a summary you can change
-before anything runs, remembers where you stopped, and runs each step in a sandbox. See
-[guided `fleet`](docs/reference/fleet-guided.md).
+before anything runs, remembers where you stopped, and runs each step with Nix-store programs
+only. See [guided `fleet`](docs/reference/fleet-guided.md).
 
 You get:
 
@@ -137,10 +137,38 @@ the temporary access it used. Commit what it recorded in `hosts/` and `secrets/`
 ### 6. Day to day
 
 ```bash
-colmena apply                      # deploy changes to every machine
+colmena apply                      # deploy changes to every installed machine
 fleet update                       # update everything, check it, then deploy
 fleet connect front-desk           # a shell on a machine
 ```
+
+## Two ways to work: Nix, or guided
+
+The guided `fleet` is a front end, not a second system. Every journey runs the commands below,
+on the same files (`site.json`, `hosts.json`, `hosts/`, `secrets/`), so you can switch between
+the two at any time. [`scripts/journeys.txt`](scripts/journeys.txt) shows each journey's commands.
+
+| Task | With Nix | Guided |
+| --- | --- | --- |
+| Change a setting | edit `site.json` or `hosts.json` (or `hosts/<name>/default.nix`, a NixOS module) | `fleet set` |
+| Check the fleet | `nix flake check` | (part of `fleet update`) |
+| Update the template | `nix flake update && nix flake check` | `fleet update` |
+| Deploy | `colmena apply`, or `nixos-rebuild switch --flake .#<host> --target-host admin@<host> --sudo` | `fleet deploy` |
+| Build a machine | `nix build .#<host>` | |
+| Secrets | `set-secret value <name>`, `set-secret password <user>` | `fleet secret` |
+| Install, adopt | `fleet install <host>`, `fleet adopt <host>` | `fleet install`, `fleet usb`, `fleet reach`, `fleet adopt` |
+
+`nix flake check` in your fleet repo evaluates every installed machine to its full system
+(nothing is built, so it takes seconds), and every machine's settings: a misspelled setting or
+a wrong value fails it, naming the file. A machine you have added but not installed yet has
+its `fleet` commands, but no system yet: it shows up in `nixosConfigurations`, `packages` and
+`colmena apply` once its hardware is recorded (`hosts/<name>/facter.json`).
+
+For everything the settings cannot say, pass NixOS modules to every machine in `flake.nix`
+(`fleet.lib.mkFleet { root = ./.; modules = [ ./common.nix ]; }`), or to one machine in
+`hosts/<name>/default.nix`. To choose your own nixpkgs, add a `nixpkgs` input and
+`inputs.fleet.inputs.nixpkgs.follows = "nixpkgs";`. Until you do, the template picks it
+(a release branch, `nixos-26.11` now).
 
 ## How a remote install keeps its connection
 
@@ -225,13 +253,14 @@ lib/guide.nix        the guided fleet, and the list of settings it offers (from 
 lib/ask/             fleet-ask: a journey's questions as one form (Go, charmbracelet/huh), with its tests
 modules/options.nix  every setting a fleet repo can hold: the contract that keeps updates safe
 tests/fleet/         a fleet repo from the first release; every release must still evaluate it
+tests/identity/      the keys a fixed seed derives; every release must derive the same
 tests/settings.sh    every setting, with every value `fleet set` offers for it
 tests/journeys.sh    the journeys, run as you run them; tests/journeys/expected is what they leave
 tests/terminal.py    guided `fleet set` in a terminal: typing to search, going back, Run
 lib/fleet/           the fleet command: small steps, and each machine's programs built from its config
 modules/             what every machine gets (access.nix decides how it is reached)
 installer/           the fleet's kexec installer and USB image: carry a machine's identity across the switch
-scripts/             the guided fleet (journeys.txt), fleet-config, set-secret
+scripts/             the guided fleet (fleet-guide.sh runs journeys.txt), fleet-config, set-secret
 template/            the skeleton of a fleet repo (`nix flake new -t`)
 docs/                tutorials, how-to guides, reference, explanation
 ```
@@ -241,7 +270,9 @@ docs/                tutorials, how-to guides, reference, explanation
 | Check | What it holds to |
 | --- | --- |
 | `example-defaults`, `example-host`, `boot-loaders` | `tests/fleet`, a repo from the first release, still evaluates unchanged, to a full system, with every boot loader |
-| `installer`, `template` | The installer evaluates; the template's settings are real ones, with valid values |
+| `installer`, `template` | The installer evaluates; the template's settings are real ones, with valid values, and its uninstalled machine is left out of `nixosConfigurations` |
+| `example-checks` | `tests/fleet`'s own `nix flake check`, as a fleet repo runs it after an update |
+| `identity` | The keys derived from a fixed seed are the very ones derived before (`tests/identity/expected`): an update never changes a machine's identity or Tailcat address |
 | `guide` | shellcheck on the scripts, and fleet-ask's tests: keypresses on its forms (back with shift+tab, lists made from earlier answers, typed lines) |
 | `settings` | Every setting `fleet set` offers, with every value it offers, applies and lands in the JSON (over 2,000 values); wrong ones are refused |
 | `journeys` | `new`, `init`, `setup`, `add`, `set`, `user-add`/`-remove`, `wifi-add`/`-remove`, `secret` and `remove`, run as you run them (secrets typed on stdin, encrypted with sops), leave `tests/journeys/expected`; then `fleet set` in a terminal, searched by typing and gone back through |

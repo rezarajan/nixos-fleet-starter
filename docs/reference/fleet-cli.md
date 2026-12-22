@@ -21,9 +21,10 @@ Everything below runs directly, as before.
 | `fleet bootstrap <host>` | Prints a command to paste, as root, on a machine that has a shell but no other route. It serves the host's own Tailcat address, and contains its key, so send it privately |
 | `fleet sync` | Creates the fleet seed if missing, records each host's public identity, and re-encrypts secrets to it. `install`, `adopt` and `image` run it first; run it yourself only after turning on `access.tailcat.fallback` for an installed machine |
 
-Every command needs `SOPS_AGE_KEY_FILE` (sops's standard variable) set to your age key file
-(a plain key, or a plugin's key file with `secrets.agePlugins` set), and
-reads sops's config from Nix (`SOPS_CONFIG`). No default key location is assumed.
+Every command needs your age key where sops looks for it: `SOPS_AGE_KEY_FILE` (sops's
+standard variable) set to your key file (a plain key, or a plugin's key file with
+`secrets.agePlugins` set), or sops's own default, `~/.config/sops/age/keys.txt`. sops's config
+comes from Nix (`SOPS_CONFIG`).
 
 ## Options
 
