@@ -223,10 +223,12 @@ The full version, with the reasons behind each step: [How remote provisioning ke
 connection](docs/explanation/remote-provisioning.md).
 
 > **Status:** tested end to end on virtual machines: remote install, adopt, and a blank
-> machine booted from a `fleet image` stick, reached over Tailscale; a fresh install over
-> OpenSSH, and a reinstall of that machine over Tailcat alone (switch, install, handover,
-> cleanup); then `nix flake check`, `colmena build` and `nixos-rebuild --target-host` on it.
-> The fallback watchdog and real hardware are still to test.
+> machine booted from a `fleet image` stick, reached over Tailscale; on one VM, a fresh
+> install over OpenSSH, a reinstall over Tailcat alone, a `fleet image` stick installed over
+> Tailcat, the fallback watchdog (break-glass Tailcat started when every path was down, and
+> stopped when one came back), and `fleet adopt` over OpenSSH, including its reboot-to-undo;
+> then `nix flake check`, `colmena build` and `nixos-rebuild --target-host`. Real hardware is
+> still to test.
 
 ## Documentation
 
