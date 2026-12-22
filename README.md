@@ -279,7 +279,7 @@ docs/                tutorials, how-to guides, reference, explanation
 | `example-defaults`, `example-host`, `boot-loaders` | `tests/fleet`, a repo from the first release, still evaluates unchanged, to a full system, with every boot loader |
 | `installer`, `template` | The installer evaluates; the template's settings are real ones, with valid values, and its uninstalled machine is left out of `nixosConfigurations` |
 | `example-checks` | `tests/fleet`'s own `nix flake check`, as a fleet repo runs it after an update |
-| `secrets` | The secrets `fleet secret` asks for are exactly those the machines declare, with a machine's own users, Wi-Fi and access settings (`tests/secrets`) |
+| `secrets` | The secrets the machines declare, which `fleet secret` asks for, include a machine's own users, Wi-Fi and access settings (`tests/secrets`) |
 | `identity` | The keys derived from a fixed seed are the very ones derived before (`tests/identity/expected`): an update never changes a machine's identity or Tailcat address |
 | `guide` | shellcheck on the scripts, and fleet-ask's tests: keypresses on its forms (back with shift+tab, lists made from earlier answers, typed lines) |
 | `settings` | Every setting `fleet set` offers, with every value it offers, applies and lands in the JSON (over 2,000 values); wrong ones are refused |

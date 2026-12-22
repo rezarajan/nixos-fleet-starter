@@ -179,22 +179,14 @@
                 root = ./tests/secrets;
                 modules = [ { sops.validateSopsFiles = false; } ];
               };
-              want =
+              got = lib.concatLines (
                 builtins.seq f.legacyPackages.${system}.fleet.hosts.pc.install.drvPath
-                  f.legacyPackages.${system}.fleet.secrets;
+                  f.legacyPackages.${system}.fleet.secrets
+              );
             in
-            pkgs.runCommand "secrets"
-              {
-                nativeBuildInputs = [
-                  guide.fleetConfig
-                  pkgs.diffutils
-                ];
-              }
-              ''
-                cp -r ${./tests/secrets} repo && chmod -R u+w repo && cd repo
-                fleet-config secrets | cut -d' ' -f1 >got
-                diff -u ${pkgs.writeText "want" (lib.concatLines want)} got && touch $out
-              '';
+            pkgs.runCommand "secrets" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
+              diff -u ${./tests/secrets/expected} ${pkgs.writeText "got" got} && touch $out
+            '';
           inherit guide; # builds fleet-ask, whose tests press keys on its forms
 
           # Every setting `fleet set` offers, with every value it offers (tests/settings.sh).
