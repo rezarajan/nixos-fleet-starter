@@ -51,7 +51,7 @@ What next | gum style "Next: fleet add (a machine). Change anything later with f
 ## add | Add a machine
 ! once
 ? host | Machine name (its hostname and tailnet name: a-z, 0-9 and -)
-? encrypt | Encrypt its disk? (no if nobody can type a passphrase at boot, e.g. a VM) | choose yes no
+? encrypt | Encrypt its disk? (its passphrase is asked when you install it; no if nobody can type it at boot, e.g. a VM) | choose yes no
 Add $host | fleet-config add-host "$host" "$encrypt"
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 What next | gum style "Next: fleet install (it runs Linux and you can reach it), fleet usb (a new PC), or fleet reach. More of its settings: fleet set."

@@ -10,6 +10,10 @@
 #     not in any command line (`ps`), environment variable or temporary file
 #   - written to disk only after sops has encrypted it
 #
+# The guided fleet asks for secrets on its form and passes each as a file in $FLEET_SECRETS
+# (private, on tmpfs, deleted when it is done): $FLEET_SECRETS/<name> (for a password, its
+# key: password-hash-<user>) is used instead of asking.
+#
 # Needs your age key, like any other `sops` command (see README, step 3).
 
 file="${SECRETS_FILE:-secrets/common.yaml}"
@@ -29,10 +33,12 @@ case "$target" in
   '' | *[!A-Za-z0-9._-]*) die "'$target' is not a valid name (letters, digits, . _ - only)" ;;
 esac
 
-# Read a line with echo off into $REPLY. The prompt goes to stderr, and only when typing at
-# a terminal.
+# Read a line with echo off into $REPLY: from the guided fleet's form, or typed. The prompt
+# goes to stderr, and only when typing at a terminal.
 ask() {
-  if [ -t 0 ]; then
+  if [ -s "${FLEET_SECRETS:-/nonexistent}/$key" ]; then
+    IFS= read -r REPLY <"$FLEET_SECRETS/$key" || [ -n "$REPLY" ]
+  elif [ -t 0 ]; then
     IFS= read -rsp "$1" REPLY </dev/tty
     echo >&2
   else

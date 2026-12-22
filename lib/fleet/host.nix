@@ -137,6 +137,27 @@ let
     }
   '';
 
+  # The disk passphrase, before anything changes: from the guided fleet (its form puts it in
+  # $FLEET_SECRETS), else typed here, twice. Kept only in $rt (deleted on exit), and handed to
+  # disko at install time; it is never stored.
+  passphrase = ''
+    umask 077
+    if [ -s "''${FLEET_SECRETS:-/nonexistent}/disk-passphrase" ]; then
+      cp "$FLEET_SECRETS/disk-passphrase" "$rt/disk-passphrase"
+    else
+      [ -r /dev/tty ] || { echo "fleet: ${name}'s disk is encrypted: run this at a terminal to type its passphrase" >&2; exit 1; }
+      while :; do
+        IFS= read -rsp "Disk passphrase for ${name} (typed at boot until a TPM is enrolled): " p </dev/tty; echo >&2
+        IFS= read -rsp "Type it again: " p2 </dev/tty; echo >&2
+        if [ -z "$p" ]; then echo "    it cannot be empty" >&2
+        elif [ "$p" != "$p2" ]; then echo "    the two entries differ: again" >&2
+        else break; fi
+      done
+      printf '%s' "$p" >"$rt/disk-passphrase"
+      unset p p2
+    fi
+  '';
+
   # Verify each end-state access path on its own; only then may the provisioning access go.
   verify = ''
     step "Verifying ${name}'s access paths"
@@ -162,6 +183,7 @@ in
         fleet-wait "$rt" root up "$wait" || { echo "fleet: nothing answered (fleet image, or --via <route>)" >&2; exit 1; }
         arch
         confirm "This ERASES the disk of the machine reached above and installs ${name}."
+        ${lib.optionalString config.fleet.disk.encrypt passphrase}
         step "Switching ${name} to the fleet installer"
         fleet-switch "$rt" ${name}
         step "Recording ${name}'s hardware"
@@ -184,6 +206,7 @@ in
       step "Installing ${name} on ${config.disko.devices.disk.main.device} (${config.fleet.boot.loader})"
       PATH="$rt/conn/bin:$PATH" nixos-anywhere --phases disko,install \
         --store-paths ${config.system.build.diskoScript} ${config.system.build.toplevel} \
+        ${lib.optionalString config.fleet.disk.encrypt ''--disk-encryption-keys /tmp/luks-passphrase "$rt/disk-passphrase" \''}
         --extra-files "$rt/extra" -i "$rt/id/provision_key" --target-host root@fleet-target
       step "Handing over and rebooting"
       fleet-handover "$rt" ${bool access.tailscale.enable} ${bool tc.provisioning}
