@@ -1,0 +1,35 @@
+{
+  "timeZone": "CHANGE_ME",
+  "locale": "en_US.UTF-8",
+  "keyboardLayout": "us",
+  "deployUser": "admin",
+  "secrets": {
+    "admins": [],
+    "agePlugins": []
+  },
+  "access": {
+    "tailscale": {
+      "enable": true
+    },
+    "ssh": {
+      "enable": false,
+      "lan": false
+    },
+    "tailcat": {
+      "provisioning": true,
+      "fallback": false,
+      "allowedClients": []
+    }
+  },
+  "wifi": {},
+  "users": {
+    "admin": {
+      "description": "Remote administrator",
+      "admin": true,
+      "sshKeys": []
+    },
+    "user": {
+      "description": "Workstation user"
+    }
+  }
+}

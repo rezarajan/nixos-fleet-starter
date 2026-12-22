@@ -1,0 +1,186 @@
+# Every setting a fleet repo's data may hold: `fleet.*`. site.json sets them for every machine
+# (as defaults), and a machine's entry in hosts.json for that machine. This file is the
+# contract with every fleet repo ever made, so a repo keeps working across `nix flake update`:
+#
+#   - a new setting gets a default here, so a repo without it means what it meant before
+#   - a setting is never renamed or removed silently: keep the old name working with
+#     lib.mkRenamedOptionModule [ "fleet" "old" ] [ "fleet" "new" ] (or mkRemovedOptionModule,
+#     which says what to do instead), in an `imports` list here
+#
+# Declarations only, so it also evaluates without a machine (mkFleet reads the fleet-wide
+# settings that way), and `fleet set` lists every visible setting from it.
+{ config, lib, ... }:
+let
+  inherit (lib) mkOption types;
+  bool =
+    default: description:
+    mkOption {
+      type = types.bool;
+      inherit default description;
+    };
+  strs =
+    description:
+    mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      inherit description;
+    };
+in
+{
+  options.fleet = {
+    timeZone = mkOption {
+      type = types.str;
+      description = "The machines' time zone (IANA name, e.g. Europe/London)";
+    };
+    locale = mkOption {
+      type = types.str;
+      default = "en_US.UTF-8";
+      description = "Language and formats";
+    };
+    keyboardLayout = mkOption {
+      type = types.str;
+      default = "us";
+      description = "Keyboard layout";
+    };
+    deployUser = mkOption {
+      type = types.str;
+      default = "admin";
+      description = "The admin account fleet and Colmena log in as (needs an SSH key)";
+    };
+
+    secrets = {
+      admins = strs "Age recipients (age1...) who can decrypt the secrets, the fleet seed included";
+      agePlugins = strs "Age plugins your key needs (hardware keys), by name: yubikey, tpm, ...";
+    };
+
+    users = mkOption {
+      default = { };
+      description = "Every account, on every machine";
+      type = types.attrsOf (
+        types.submodule (
+          { name, config, ... }:
+          {
+            options = {
+              description = mkOption {
+                type = types.str;
+                default = name;
+                description = "Display name";
+              };
+              admin = bool false "Administrator: sudo, and may use nix";
+              password = bool (
+                !config.admin
+              ) "Log in with a password (default: yes for people, no for administrators)";
+              sshKeys = strs "Public keys allowed to log in with SSH";
+              extraGroups = strs "Extra groups, e.g. docker";
+            };
+          }
+        )
+      );
+    };
+
+    wifi = mkOption {
+      default = { };
+      description = "Wi-Fi networks the machines (and the installer) join at boot; passphrase: the secret wifi-<name>";
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            ssid = mkOption {
+              type = types.str;
+              description = "The network's name, as it appears on a phone";
+            };
+            hidden = bool false "The network does not broadcast its name";
+          };
+        }
+      );
+    };
+
+    access = {
+      tailscale.enable = bool true "Reach it over the tailnet (Tailscale SSH)";
+      ssh = {
+        enable = bool false "OpenSSH, keys only";
+        lan = bool false "OpenSSH also on the local network, not just the tailnet";
+      };
+      tailcat = {
+        region = mkOption {
+          type = types.nullOr types.ints.positive;
+          default = null;
+          description = "Relay region in Tailcat addresses (fixed once machines exist)";
+        };
+        provisioning = bool true "Second way in while fleet provisions a machine";
+        fallback = bool false "Break-glass access when every remote path is down";
+        fallbackAfter = mkOption {
+          type = types.ints.positive;
+          default = 600;
+          description = "Seconds all remote paths must be down before the fallback starts";
+        };
+        generation = mkOption {
+          type = types.ints.positive;
+          default = 1;
+          description = "Raise to rotate the machine's Tailcat key (and so its address)";
+        };
+        allowedClients = strs "Extra Tailcat client keys (nodekey:...) allowed to connect";
+        fleetClient = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          internal = true;
+          description = "The fleet's Tailcat client key, from hosts/<name>/identity.json (set by mkFleet)";
+        };
+      };
+      remote = mkOption {
+        type = types.bool;
+        readOnly = true;
+        default = config.fleet.access.tailscale.enable || config.fleet.access.ssh.enable;
+        description = "Whether any remote access path is on (false: in person only)";
+      };
+    };
+
+    system = mkOption {
+      type = types.nullOr (
+        types.enum [
+          "x86_64-linux"
+          "aarch64-linux"
+        ]
+      );
+      default = null;
+      description = "CPU architecture, once known (until then it is listed for both)";
+    };
+    disk = {
+      manage = bool true "Partition and format the disk (off to keep an existing one: fleet adopt)";
+      encrypt = bool true "Encrypt the disk (off where nobody can type a passphrase at boot)";
+      bootMode = mkOption {
+        type = types.enum [
+          "uefi"
+          "bios"
+        ];
+        default = if config.hardware.facter.detected.uefi.supported then "uefi" else "bios";
+        defaultText = "from the hardware report";
+        description = "Firmware type (default: from its hardware report)";
+      };
+      device = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "The disk to wipe, e.g. /dev/disk/by-id/... (default: the largest internal one)";
+      };
+    };
+    boot.loader = mkOption {
+      type = types.enum [
+        "limine"
+        "systemd-boot"
+        "grub"
+      ];
+      default = "limine";
+      description = "Boot loader (fixed at install time)";
+    };
+    identity.generation = mkOption {
+      type = types.ints.positive;
+      default = 1;
+      description = "Raise to rotate the machine's identity key";
+    };
+    graphics.virtual3d = mkOption {
+      type = types.nullOr types.bool;
+      default = null;
+      description = "VMs: the virtual GPU has 3D (default: detected at boot)";
+    };
+    browser.chromeFlags = strs "Extra Chrome flags";
+  };
+}
