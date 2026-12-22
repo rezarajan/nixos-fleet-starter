@@ -187,7 +187,7 @@
             pkgs.runCommand "secrets" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
               diff -u ${./tests/secrets/expected} ${pkgs.writeText "got" got} && touch $out
             '';
-          inherit guide; # builds fleet-ask, whose tests press keys on its forms
+          inherit guide; # builds the app (fleet-tui), whose tests press keys on its forms
 
           # Every setting `fleet set` offers, with every value it offers (tests/settings.sh).
           settings =
@@ -235,7 +235,7 @@
                   age
                   sops
                   diffutils
-                  python3
+                  (python3.withPackages (p: [ p.pyte ]))
                   git
                 ]);
                 FLEET_TEMPLATE = ./template;

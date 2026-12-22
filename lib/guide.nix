@@ -1,4 +1,4 @@
-# The guided side of `fleet` (scripts/fleet-guide.sh, scripts/journeys.txt). It and every step
+# The guided side of `fleet` (lib/tui, scripts/journeys.txt). It and every step
 # it runs use only the programs below and in `tools`, from the Nix store: FLEET_GUIDE_PATH
 # replaces PATH. `tools` is what a fleet repo adds (its fleet, set-secret, colmena); `nix` is
 # replaced only in the journey tests (tests/journeys.sh). `template` is what `new` starts from.
@@ -81,13 +81,15 @@ let
       )
     );
 
-  # A journey's questions as one form you can go back through (lib/ask). Its tests, keypresses
+  # The app (Go: Bubble Tea, Lip Gloss, Bubbles, huh). Its tests, keypresses on the screens
   # included, run as it builds.
-  fleetAsk = pkgs.buildGoModule {
-    pname = "fleet-ask";
+  app = pkgs.buildGoModule {
+    pname = "fleet-tui";
     version = "1";
-    src = ./ask;
-    vendorHash = "sha256-VPqw652e1Z6Apk9WsSdSTyCuSyXo5JsiMKo7xZHC0TM=";
+    src = ./tui;
+    vendorHash = "sha256-jaUTL9v+lTR798XDNNBIZdz44A749Ze8N8GgIYgjz0E=";
+    # Its tests also parse the journeys it ships with.
+    preCheck = "export FLEET_GUIDE_JOURNEYS=${../scripts/journeys.txt}";
   };
 
   # Reads and changes the fleet's settings (site.json, hosts.json): the guide's `set`, `add`, ...
@@ -124,7 +126,6 @@ pkgs.writeShellApplication {
     FLEET_GUIDE_PATH = lib.makeBinPath (
       with pkgs;
       [
-        gum
         git
         jujutsu
         age
@@ -142,13 +143,12 @@ pkgs.writeShellApplication {
       ]
       ++ [
         nix
-        fleetAsk
         fleetConfig
       ]
       ++ tools
     );
     FLEET_TEMPLATE_REF = template;
   };
-  text = builtins.readFile ../scripts/fleet-guide.sh;
-  passthru = { inherit fleetConfig settings; };
+  text = ''exec ${app}/bin/fleet-tui "$@"'';
+  passthru = { inherit app fleetConfig settings; };
 }

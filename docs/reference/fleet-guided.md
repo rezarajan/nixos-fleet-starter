@@ -16,25 +16,54 @@ repo's own `fleet`, starting version control first if the repo has none; anywher
 Guided `fleet` only runs commands you could type yourself (`nix`, `fleet`, `colmena`,
 `set-secret`, `fleet-config`) on the repo's files. Use it, the plain commands, or both.
 
+## The app
+
+`fleet` with no journey opens the app: the journeys by section, with a dashboard of the fleet
+beside them (machines and whether each is installed, how it is reached, whether its disk is
+encrypted; people, Wi-Fi networks, which secrets are stored). Type to search the journeys.
+**Next** suggests what to do now (set up, add a machine, store a missing secret, install a
+machine that is not installed yet): ctrl+n starts it. tab moves to the machines, where `i`
+installs, `c` connects, `d` deploys, `s` changes a setting and `x` removes the one chosen.
+
 ## How a journey runs
 
-1. It asks for the answers it needs that it doesn't have yet, on one form: enter goes on,
-   shift+tab goes back to change an earlier answer, and a list made from an earlier answer
-   is made again when that answer changes. ctrl+c leaves without running anything.
-2. It shows a summary: the answers and every step. **Run**, **Change the answers** (the form
-   again, filled in), **Start over**, or **Quit**. Nothing runs before Run.
-3. It runs the steps in order. A step that needs you to do something (booting a stick) waits
-   for you to say it is done. If a step fails, fix the cause and run the journey again: it
-   resumes at that step.
+1. **The form.** It asks for the answers it does not have yet, on one form: enter goes on,
+   shift+tab goes back to any earlier answer, and a list made from an earlier answer is made
+   again when that answer changes. Lists are searched by typing. esc leaves; nothing has run.
+2. **Secrets on the form.** Passwords, the Tailscale key, Wi-Fi passphrases and an encrypted
+   machine's disk passphrase are asked on the same form, hidden, a password twice. A typo is
+   caught at once, and shift+tab goes back to fix it. They are never saved: for the run they
+   are files in a private directory on tmpfs (`$FLEET_SECRETS`, mode 600), deleted when the
+   app ends. set-secret and `fleet install` read them from there.
+3. **The review.** The answers, the secrets as dots, and every step with its command. enter
+   runs; `e` changes the answers (the form again, filled in), `r` starts over, esc goes back.
+   A journey that erases a disk (`install`, `usb`, `reach`) or replaces a system (`adopt`)
+   runs only once you type the machine's name.
+4. **The run.** Each step in turn, with a spinner and how long it took. A `fleet` command
+   shows its phases as they happen (connecting, switching to the installer, building,
+   installing, handing over, verifying), each with its time and checks, and its output in a
+   box below (`l`: full screen; ↑↓ scrolls). A step that needs your terminal (writing a USB
+   stick with sudo, a shell on a machine) gets it, then the app comes back. A step you do
+   yourself (booting a stick) waits for enter. ctrl+c twice stops a step.
+5. **When a step fails**, its output and fleet's own reason stay on screen. Fix the cause,
+   then `r` runs it again: the steps before it do not run twice, now or next time.
 
 A confirmation (`remove`'s "Remove it?", `update`'s "Deploy?") is a question like the others:
-it is on the form and in the summary, and its step refuses unless the answer is yes. So
+it is on the form and in the review, and its step refuses unless the answer is yes. So
 `fleet remove host=pc sure_host=yes --yes` runs without a terminal.
+
+## Without the app
+
+With `--yes`, or without a terminal (a script, CI), a journey prints plain output instead:
+every answer must be given as `name=value`, steps run one after the other with their output as
+is, and secrets are typed (or piped) where the step asks for them, as `set-secret` and
+`fleet install` do. A journey that erases a disk asks you to type the machine's name unless
+`--yes` is given.
 
 | Option | Meaning |
 | --- | --- |
 | `name=value` | An answer. A changed answer starts the journey over |
-| `--yes` | Skip the summary. Every answer must be given |
+| `--yes` | Plain output, no app (above). Every answer must be given |
 | `--fresh` | Start the journey over |
 
 ## Journeys
@@ -53,13 +82,14 @@ it is on the form and in the summary, and its step refuses unless the answer is 
 | `update` | Updates the fleet template (`nix flake update fleet`), runs `nix flake check` (every installed machine evaluates, every setting is valid), then deploys if you said so. Only `flake.lock` changes ([why](fleet-repo.md#updates-never-break-the-repo)) |
 
 Each journey is a few lines in [`scripts/journeys.txt`](../../scripts/journeys.txt): its
-questions (typed, a list, or a searchable list), then its steps, each a title and one shell
-line. Read it to see exactly what a journey runs, or add your own.
+questions (typed, a list, a searchable list, or a secret), then its steps, each a title and
+one shell line (or `note:`, `you:`, `tty:`, `sudo`). Its header explains the syntax. Read it
+to see exactly what a journey runs, or add your own.
 
 Each journey keeps its own answers, so one journey's answers never turn up in another's form.
 A journey marked `! once` forgets its answers when done, so the next run asks again. The
 others (`setup`, `install`, `deploy`, ...) keep them for next time, where you can change
-them in the summary. A list line ending in `…` is typed: pick it, then type the value.
+them in the review. A list line ending in `…` is typed: pick it, then type the value.
 
 ## Where things go
 

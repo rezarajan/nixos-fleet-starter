@@ -1,24 +1,35 @@
-# The journeys of guided `fleet` (scripts/fleet-guide.sh).
+# The journeys of guided `fleet` (lib/tui: the app, and --yes for plain output).
+#   ### <section>                           a heading in the menu, for the journeys after it
 #   ## <name> | <what it does>              starts a journey
 #   ? <name> | <question> [| <how>]          an answer it needs, used in its steps as $<name>.
-#       <how>: `choose A B ...` (a list), `filter <command>` (a fuzzy list of the command's
-#       lines), or nothing (typed). Answers are shared by all journeys.
-#       A list line ending in … is typed: the answer is that line, then what you type.
+#       <how>: `choose A B ...` (a list), `filter <command>` (a searchable list of the
+#       command's lines), or nothing (typed). A list line ending in … is typed: the answer is
+#       that line, then what you type.
+#       `secret` (hidden) or `password` (hidden, typed twice): never saved. With
+#       `each <command>`, one field per line the command prints (none: not asked), the *s of
+#       the name and question replaced by the line. A step gets it as the file
+#       $FLEET_SECRETS/<name>, which set-secret and fleet install read. In plain mode (--yes)
+#       secrets are not asked: the step that needs one asks, or reads it from stdin.
 #   ! once                                  forget this journey's answers when it is done
+#   ! wipe <name>                           it erases a disk: type <name> before it runs
+#   ! confirm <name>                        it replaces a machine's system: type <name> first
 #   A confirmation is a question too (`choose no yes`), so the summary shows it and you can go
 #   back to it; its step refuses unless it is yes.
 #   <title> | <command>                     a step: one shell line, run in the fleet repo
-# A command starting with `sudo ` runs as root. $FLEET_WS is the workspace (git ignores it).
-# Steps run the same commands you would type: nix, fleet, colmena, set-secret.
-# `fleet-config` (scripts/fleet-config.sh) changes the settings in site.json and hosts.json:
-# every setting in modules/options.nix.
+#     `sudo <command>`   as root, at your terminal        `tty: <command>`  at your terminal
+#     `note: <text>`     shown, nothing runs              `you: <text>`     you do it, then go on
+# $FLEET_WS is the workspace (git ignores it). Steps run the same commands you would type:
+# nix, fleet, colmena, set-secret. `fleet-config` (scripts/fleet-config.sh) changes the
+# settings in site.json and hosts.json: every setting in modules/options.nix.
+
+### Get started
 
 ## new | Create a fleet repo from the template (not needed if you are in one: made with nix flake new)
 ? dir | Folder for the new fleet repo
 ? vcs | Version control | choose git jj
 Create $dir from the template | nix flake new -t "$FLEET_TEMPLATE_REF" "$dir"
 Start $vcs in it | cd "$dir" && if [ "$vcs" = jj ]; then jj git init --colocate && jj status; else git init -q && git add -A; fi
-What next | gum style "Next: cd $dir && nix run, then setup"
+What next | note: Next: cd $dir && nix run, then setup.
 
 ## init | Start version control in this fleet repo (Nix needs it)
 ? vcs | Version control | choose git jj
@@ -31,9 +42,12 @@ Start $vcs | if [ "$vcs" = jj ]; then jj git init --colocate && jj status; else 
 ? region | Tailcat relay region near the machines (type to search) | filter tailcat genkey --region=list
 ? people | People who log in with a password: user names, space-separated (blank for none)
 ? wifi | Wi-Fi network (SSID) for machines without a cable (blank for none)
+? tailscale-auth-key | Tailscale auth key: admin console > Settings > Keys > Generate auth key (reusable, pre-approved, tagged) | secret
+? password-hash-* | Password for * | password each for u in $people; do echo "$u"; done
+? wifi-main | Passphrase of the Wi-Fi network $wifi | password each [ -z "$wifi" ] || echo main
 Version control is started (init) | [ -e .git ] || [ -d .jj ] || { echo "Nix only sees files that version control knows: run init first" >&2; exit 1; }
 Your age key (made if new) | [ -e "$key" ] || { mkdir -p "$(dirname "$key")" && age-keygen -o "$key"; }
-Your SSH key (made if new) | [ -e "$sshkey" ] || { mkdir -p -m 700 "$(dirname "$sshkey")" && ssh-keygen -t ed25519 -f "$sshkey" -C "fleet admin"; }
+Your SSH key (made if new: it asks for a passphrase) | tty: [ -e "$sshkey" ] || { mkdir -p -m 700 "$(dirname "$sshkey")" && ssh-keygen -t ed25519 -f "$sshkey" -C "fleet admin"; }
 Time zone | fleet-config apply fleet-wide timeZone "set $timezone"
 Your key may decrypt the secrets | fleet-config apply fleet-wide secrets.admins "add $(age-keygen -y "$key")"
 Your SSH key logs in to the admin account | fleet-config apply "user admin" sshKeys "add $sshkey.pub"
@@ -43,10 +57,12 @@ Accounts for $people | for u in $people; do fleet-config add-user "$u" no defaul
 Wi-Fi network | if [ -n "$wifi" ] && ! fleet-config names networks | grep -qx main; then fleet-config add-wifi main "$wifi" no; fi
 Remove the example machine | if fleet-config names machines | grep -qx example-pc; then fleet-config remove-host example-pc; fi
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-Tailscale auth key (secret) | gum style "Tailscale auth key: Tailscale admin console > Settings > Keys > Generate auth key (reusable, pre-approved, tagged). Paste it below."; nix run .#set-secret -- value tailscale-auth-key
+Tailscale auth key (secret) | nix run .#set-secret -- value tailscale-auth-key
 Passwords for $people (secret) | for u in $people; do nix run .#set-secret -- password "$u" || exit 1; done
 Wi-Fi passphrase (secret) | [ -z "$wifi" ] || nix run .#set-secret -- value wifi-main
-What next | gum style "Next: fleet add (a machine). Change anything later with fleet set, fleet user-add, fleet wifi-add."
+What next | note: Next: add a machine. Change anything later with set, user-add, wifi-add.
+
+### Machines
 
 ## add | Add a machine
 ! once
@@ -54,7 +70,49 @@ What next | gum style "Next: fleet add (a machine). Change anything later with f
 ? encrypt | Encrypt its disk? (its passphrase is asked when you install it; no if nobody can type it at boot, e.g. a VM) | choose yes no
 Add $host | fleet-config add-host "$host" "$encrypt"
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-What next | gum style "Next: fleet install (it runs Linux and you can reach it), fleet usb (a new PC), or fleet reach. More of its settings: fleet set."
+What next | note: Next: install (it runs Linux and you can reach it), usb (a new PC), or reach. More of its settings: set.
+
+## install | Install a machine over the network (it runs Linux and you can reach it)
+! wipe $host
+? host | Machine to install | filter fleet-config names machines
+? via | Route to try first, e.g. ssh:root@192.168.1.20 or tailscale:nixos (blank: its tailnet name, then Tailcat)
+? disk-passphrase | Disk passphrase for $host: typed at every boot until a TPM is enrolled | password each fleet-config encrypted "$host"
+Wipe and install $host | fleet install "$host" ${via:+--via "$via"} --yes
+Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
+
+## usb | Install a brand-new PC from a USB stick
+! wipe $host
+? host | Machine to install | filter fleet-config names machines
+? device | The USB stick to write: EVERYTHING ON IT IS ERASED | filter lsblk -dpno PATH,SIZE,MODEL,TRAN | grep -w usb
+? disk-passphrase | Disk passphrase for $host: typed at every boot until a TPM is enrolled | password each fleet-config encrypted "$host"
+Build the USB image | fleet image "$host" --out "$FLEET_WS/$host.img"
+Write it to the stick (as root) | sudo dd if="$FLEET_WS/$host.img" of="${device%% *}" bs=4M conv=fsync status=progress
+Boot the PC from the stick (you) | you: Boot the PC from the stick (Secure Boot off; a cable, or Wi-Fi from the fleet settings), then go on.
+Install $host | fleet install "$host" --yes
+Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
+
+## reach | Reach a machine that is not on your tailnet, then install it
+! wipe $host
+? host | Machine to reach | filter fleet-config names machines
+? disk-passphrase | Disk passphrase for $host: typed at every boot until a TPM is enrolled | password each fleet-config encrypted "$host"
+Write the command to run on it | fleet bootstrap "$host" >"$FLEET_WS/$host-bootstrap.sh"
+Run it there (you) | you: Send $FLEET_WS/$host-bootstrap.sh privately (it holds the machine's key) and run it there as root. Go on once it is running.
+Install $host | fleet install "$host" --yes
+Delete that command | rm -f "$FLEET_WS/$host-bootstrap.sh"
+Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
+
+## adopt | Take over an existing NixOS install, keeping its disk
+! confirm $host
+? host | Machine to adopt
+? via | Route to it, e.g. ssh:root@192.168.1.20 or tailscale:old-name (blank: its tailnet name, then Tailcat)
+Describe it in hosts/$host (you) | you: Describe it in hosts/$host/default.nix and facter.json (docs/how-to/adopt-a-machine.md), then go on.
+Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
+Adopt $host | fleet adopt "$host" ${via:+--via "$via"} --yes
+
+## connect | Open a shell on a machine
+? host | Machine | filter fleet-config names machines
+? via | Route to try first (blank: its tailnet name, then Tailcat)
+Connect to $host | tty: fleet connect "$host" ${via:+--via "$via"}
 
 ## remove | Remove a machine from the fleet (the machine itself is not touched)
 ! once
@@ -65,15 +123,7 @@ Remove $host | fleet-config remove-host "$host"
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 Re-encrypt the secrets without it | [ ! -e secrets/fleet.yaml ] || fleet sync
 
-## set | Change a setting: fleet-wide, or of one machine, person or Wi-Fi network
-! once
-? target | What to change | filter fleet-config targets
-? setting | Which setting | filter fleet-config settings "$target"
-? value | New value (a list of what is valid) | filter fleet-config values "$target" "$setting"
-Change it | fleet-config apply "$target" "$setting" "$value"
-Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-Re-encrypt the secrets for the new keys | case "$setting" in secrets.admins*) [ ! -e secrets/fleet.yaml ] || fleet sync ;; esac
-What next | gum style "Next: fleet deploy (machines already installed), or fleet set again."
+### People and Wi-Fi
 
 ## user-add | Add a person: an account on every machine
 ! once
@@ -81,10 +131,11 @@ What next | gum style "Next: fleet deploy (machines already installed), or fleet
 ? isadmin | Administrator? (sudo, and may use nix) | choose no yes
 ? haspw | Log in with a password? (default: yes for people, no for administrators) | choose default yes no
 ? userkey | SSH public key they log in with (type one, or pick a file; none for no key) | filter fleet-config keychoices
+? password-hash-* | Password for * | password each { [ "$haspw" = yes ] || { [ "$haspw" = default ] && [ "$isadmin" = no ]; }; } && echo "$user"
 Add $user | fleet-config add-user "$user" "$isadmin" "$haspw" "$userkey"
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 Password for $user (secret) | if fleet-config wants-password "$user"; then nix run .#set-secret -- password "$user"; fi
-What next | gum style "Next: fleet deploy. More about $user (groups, more keys): fleet set."
+What next | note: Next: deploy. More about $user (groups, more keys): set.
 
 ## user-remove | Remove a person from every machine
 ! once
@@ -93,60 +144,47 @@ What next | gum style "Next: fleet deploy. More about $user (groups, more keys):
 Make sure | [ "$sure_user" = yes ] || { echo "Not removed: answer yes to remove them" >&2; exit 1; }
 Remove $user | fleet-config remove-user "$user"
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-What next | gum style "Next: fleet deploy"
+What next | note: Next: deploy.
 
 ## wifi-add | Add a Wi-Fi network every machine and the installer join
 ! once
 ? network | A short name for it (a-z, 0-9 and -)
 ? ssid | The network's name, as it appears on a phone
 ? hidden | Is it hidden (does not show its name)? | choose no yes
+? wifi-* | Passphrase of * | password each echo "$network"
 Add $network | fleet-config add-wifi "$network" "$ssid" "$hidden"
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 Passphrase for $network (secret) | nix run .#set-secret -- value "wifi-$network"
-What next | gum style "Next: fleet deploy"
+What next | note: Next: deploy.
 
 ## wifi-remove | Remove a Wi-Fi network
 ! once
 ? network | Network to remove | filter fleet-config names networks
 Remove $network | fleet-config remove-wifi "$network"
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-What next | gum style "Next: fleet deploy"
+What next | note: Next: deploy.
+
+### Settings and secrets
+
+## set | Change a setting: fleet-wide, or of one machine, person or Wi-Fi network
+! once
+? target | What to change | filter fleet-config targets
+? setting | Which setting | filter fleet-config settings "$target"
+? value | New value (a list of what is valid) | filter fleet-config values "$target" "$setting"
+Change it | fleet-config apply "$target" "$setting" "$value"
+Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
+Re-encrypt the secrets for the new keys | case "$setting" in secrets.admins*) [ ! -e secrets/fleet.yaml ] || fleet sync ;; esac
+What next | note: Next: deploy (machines already installed), or set again.
 
 ## secret | Store a secret: the Tailscale key, a password, a Wi-Fi passphrase
 ! once
 ? secret | Which secret (the ones this fleet needs) | filter fleet-config secrets
+? password-hash-* | New password for * | password each s=${secret%% *}; case $s in password-hash-*) echo "${s#password-hash-}" ;; esac
+? * | New value of * | secret each s=${secret%% *}; case $s in password-hash-*) ;; *) echo "$s" ;; esac
 Store $secret | s=${secret%% *}; case $s in password-hash-*) nix run .#set-secret -- password "${s#password-hash-}" ;; *) nix run .#set-secret -- value "$s" ;; esac
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 
-## install | Install a machine over the network (it runs Linux and you can reach it)
-? host | Machine to install | filter fleet-config names machines
-? via | Route to try first, e.g. tailscale:nixos (blank: its tailnet name, then Tailcat)
-Wipe and install $host | fleet install "$host" ${via:+--via "$via"}
-Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-
-## usb | Install a brand-new PC from a USB stick
-? host | Machine to install | filter fleet-config names machines
-? device | The USB stick to write: EVERYTHING ON IT IS ERASED | filter lsblk -dpno PATH,SIZE,MODEL,TRAN | grep -w usb
-Build the USB image | fleet image "$host" --out "$FLEET_WS/$host.img"
-Write it to the stick (as root) | sudo dd if="$FLEET_WS/$host.img" of="${device%% *}" bs=4M conv=fsync status=progress
-Boot the PC from the stick (you) | gum confirm "Boot the PC from the stick (Secure Boot off; a cable, or Wi-Fi from the fleet settings). Is $host on your tailnet?"
-Install $host | fleet install "$host"
-Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-
-## reach | Reach a machine that is not on your tailnet, then install it
-? host | Machine to reach | filter fleet-config names machines
-Write the command to run on it | fleet bootstrap "$host" >"$FLEET_WS/$host-bootstrap.sh"
-Run it there (you) | gum confirm "Send $FLEET_WS/$host-bootstrap.sh privately (it holds the machine's key). Is it running there, as root?"
-Install $host | fleet install "$host"
-Delete that command | rm -f "$FLEET_WS/$host-bootstrap.sh"
-Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-
-## adopt | Take over an existing NixOS install, keeping its disk
-? host | Machine to adopt
-? via | Route to it, e.g. tailscale:old-name (blank: its tailnet name, then Tailcat)
-Describe it in hosts/$host (you) | gum confirm "Described in hosts/$host/default.nix and facter.json? (docs/how-to/adopt-a-machine.md)"
-Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-Adopt $host | fleet adopt "$host" ${via:+--via "$via"}
+### Day to day
 
 ## deploy | Deploy changes to the machines (those installed: their hardware is recorded)
 ? on | Machines to deploy, comma-separated (blank: all)
@@ -159,8 +197,3 @@ Update the fleet template (flake.lock) | nix flake update fleet
 Check every machine with it (a renamed setting warns: change it with fleet set) | nix flake check
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 Deploy (if you said so) | if [ "$deploy" = yes ]; then colmena apply; fi
-
-## connect | Open a shell on a machine
-? host | Machine | filter fleet-config names machines
-? via | Route to try first (blank: its tailnet name, then Tailcat)
-Connect to $host | fleet connect "$host" ${via:+--via "$via"}

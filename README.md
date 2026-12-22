@@ -52,10 +52,12 @@ fails. `setup` stops if you skip it.
 
 After that, `nix run` in the repo is `fleet`: with no command it is the menu, and
 `nix run . -- install front-desk` runs any command below. `nix develop` gives a shell with
-`fleet`, `set-secret`, `colmena`, `sops` and `tailcat`. Guided `fleet` asks a journey's
-questions on one form (shift+tab goes back to any of them), shows a summary you can change
-before anything runs, remembers where you stopped, and runs each step with Nix-store programs
-only. See [guided `fleet`](docs/reference/fleet-guided.md).
+`fleet`, `set-secret`, `colmena`, `sops` and `tailcat`. Guided `fleet` is an app in your
+terminal: the journeys beside a dashboard of the fleet, a journey's questions (secrets too,
+never saved) on one form where shift+tab goes back to any of them, a review of every step
+before anything runs, and each step's progress as it runs, phase by phase. It remembers where
+you stopped, and runs each step with Nix-store programs only. `--yes` gives plain output for
+scripts. See [guided `fleet`](docs/reference/fleet-guided.md).
 
 You get:
 
@@ -256,18 +258,18 @@ lib/mkFleet.nix      lib.mkFleet: a fleet repo's files into systems, a Colmena h
 lib/set-secret.nix   set-secret, with the fleet's sops config
 lib/tailcat-login.nix  what an SSH session over Tailcat runs: a login, so NixOS's PATH is there
 lib/guide.nix        the guided fleet, and the list of settings it offers (from modules/options.nix)
-lib/ask/             fleet-ask: a journey's questions as one form (Go, charmbracelet/huh), with its tests
+lib/tui/             the guided fleet's app (Go: Bubble Tea, Lip Gloss, huh) and its plain mode, with its tests
 modules/options.nix  every setting a fleet repo can hold: the contract that keeps updates safe
 tests/fleet/         a fleet repo from the first release; every release must still evaluate it
 tests/identity/      the keys a fixed seed derives; every release must derive the same
 tests/secrets/       a fleet whose machines need secrets of their own
 tests/settings.sh    every setting, with every value `fleet set` offers for it
 tests/journeys.sh    the journeys, run as you run them; tests/journeys/expected is what they leave
-tests/terminal.py    guided `fleet set` in a terminal: typing to search, going back, Run
+tests/terminal.py    guided `fleet set` in a terminal: typing to search, going back, running it
 lib/fleet/           the fleet command: small steps, and each machine's programs built from its config
 modules/             what every machine gets (access.nix decides how it is reached)
 installer/           the fleet's kexec installer and USB image: carry a machine's identity across the switch
-scripts/             the guided fleet (fleet-guide.sh runs journeys.txt), fleet-config, set-secret
+scripts/             the journeys (journeys.txt), fleet-config, set-secret
 template/            the skeleton of a fleet repo (`nix flake new -t`)
 docs/                tutorials, how-to guides, reference, explanation
 ```
@@ -281,7 +283,7 @@ docs/                tutorials, how-to guides, reference, explanation
 | `example-checks` | `tests/fleet`'s own `nix flake check`, as a fleet repo runs it after an update |
 | `secrets` | The secrets the machines declare, which `fleet secret` asks for, include a machine's own users, Wi-Fi and access settings (`tests/secrets`) |
 | `identity` | The keys derived from a fixed seed are the very ones derived before (`tests/identity/expected`): an update never changes a machine's identity or Tailcat address |
-| `guide` | shellcheck on the scripts, and fleet-ask's tests: keypresses on its forms (back with shift+tab, lists made from earlier answers, typed lines) |
+| `guide` | shellcheck on the scripts, and the app's tests: every shipped journey parses, the workspace keeps answers and deletes secrets, keypresses on a form (a password typo caught, fixed with shift+tab) |
 | `settings` | Every setting `fleet set` offers, with every value it offers, applies and lands in the JSON (over 2,000 values); wrong ones are refused |
 | `journeys` | `new`, `init`, `setup`, `add`, `set`, `user-add`/`-remove`, `wifi-add`/`-remove`, `secret` and `remove`, run as you run them (secrets typed on stdin, encrypted with sops), leave `tests/journeys/expected`; then `fleet set` in a terminal, searched by typing and gone back through |
 | `journeys-result` | That repo evaluates to a full system |
