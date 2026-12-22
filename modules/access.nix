@@ -35,6 +35,7 @@ let
   );
 
   tailcat = lib.getExe pkgs.tailcat;
+  login = pkgs.callPackage ../lib/tailcat-login.nix { };
   fallbackClients =
     lib.optional (cfg.tailcat.fleetClient != null) cfg.tailcat.fleetClient
     ++ cfg.tailcat.allowedClients;
@@ -45,6 +46,8 @@ let
     ProtectKernelModules = true;
     ProtectKernelLogs = true;
     LockPersonality = true;
+    # tailcat keeps its SSH host keys under $HOME, which a service does not have.
+    Environment = [ "HOME=/root" ];
   };
 in
 {
@@ -92,7 +95,7 @@ in
               --key=${provisionDir}/server.private.json \
               --allow="$(tr '\n' ',' < ${provisionDir}/allow | sed 's/,$//')" \
               --ssh-authorized-keys=${provisionDir}/authorized_keys \
-              ssh
+              ssh -- ${login}
           '';
           Restart = "always";
           RestartSec = 5;
@@ -119,6 +122,8 @@ in
             "--allow=${lib.concatStringsSep "," fallbackClients}"
             "--ssh-authorized-keys=${adminKeysFile}"
             "ssh"
+            "--"
+            "${login}"
           ];
           Restart = "always";
           RestartSec = 5;

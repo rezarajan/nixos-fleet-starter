@@ -4,9 +4,13 @@
 # activation, where fleet-tailcat-provision (modules/access.nix) takes over the same key.
 {
   writeShellApplication,
+  callPackage,
   tailcat,
   fleet-on,
 }:
+let
+  login = callPackage ../tailcat-login.nix { };
+in
 writeShellApplication {
   name = "fleet-provision";
   runtimeInputs = [ fleet-on ];
@@ -18,11 +22,11 @@ writeShellApplication {
       on "install -D -m 400 /dev/stdin '$dir/$f'" < "$rt/id/tailcat/$f"
     done
     if on 'command -v nix-store >/dev/null' 2>/dev/null \
-      && PATH="$rt/conn/bin:$PATH" nix copy --no-check-sigs --to ssh-ng://root@fleet-target ${tailcat} 2>/dev/null; then
+      && PATH="$rt/conn/bin:$PATH" nix copy --no-check-sigs --to ssh-ng://root@fleet-target ${tailcat} ${login} 2>/dev/null; then
       # Already serving (an earlier run): the key is derived, so it is the same one.
-      on "systemctl -q is-active fleet-tailcat-provision fleet-tailcat-provision-pre || systemd-run --quiet --collect --unit=fleet-tailcat-provision-pre \
+      on "systemctl -q is-active fleet-tailcat-provision fleet-tailcat-provision-pre || systemd-run --quiet --collect --unit=fleet-tailcat-provision-pre -p Environment=HOME=/root \
         ${tailcat}/bin/tailcat serve --key=$dir/server.private.json --allow=\$(paste -sd, $dir/allow) \
-        --ssh-authorized-keys=$dir/authorized_keys ssh" \
+        --ssh-authorized-keys=$dir/authorized_keys ssh -- ${login}" \
         && echo "    ✓ Tailcat running on the machine as a second way in" >&2
     fi
     exit 0

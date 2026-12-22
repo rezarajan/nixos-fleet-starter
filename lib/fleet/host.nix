@@ -258,7 +258,7 @@ in
         echo "umask 077; mkdir -p /root/.fleet-boot && cat > /root/.fleet-boot/key.private.json <<'EOF'"
         cat "$rt/id/tailcat/server.private.json"; echo
         echo "EOF"
-        echo "tailcat serve --key=/root/.fleet-boot/key.private.json --allow=$(paste -sd, "$rt/id/tailcat/allow") --ssh-authorized-keys='$(cat "$rt/id/provision_key.pub")' ssh"
+        echo "tailcat serve --key=/root/.fleet-boot/key.private.json --allow=$(paste -sd, "$rt/id/tailcat/allow") --ssh-authorized-keys='$(cat "$rt/id/provision_key.pub")' ssh -- /bin/sh -lc '\''${SSH_ORIGINAL_COMMAND:-exec /bin/sh -il}'"
         echo
         echo "Then, here: fleet install ${name}"
       '';
