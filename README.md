@@ -43,26 +43,19 @@ has to change for one.
 
 ```bash
 nix flake new -t github:rezarajan/nixos-fleet-starter my-fleet
-cd my-fleet && git init && git add -A      # or: jj git init --colocate && jj st
-nix develop                                # fleet, set-secret, colmena, sops, tailcat
+cd my-fleet && nix run          # the guided fleet: pick init, then setup
 ```
 
-Nix only sees files that git knows about, so start version control before `nix develop`.
-This matters most when `my-fleet` sits inside another git repo: Nix then looks at that repo
-instead, and fails.
+`init` starts git or jj: Nix only sees files that version control knows about. This matters
+most when `my-fleet` sits inside another git repo: Nix then looks at that repo instead, and
+fails. `setup` stops if you skip it.
 
-Prefer to be walked through it? Name this repo `fleet` once, then `nix run fleet` works
-anywhere. In a fleet repo it runs that repo's own `fleet`; in a fresh one it starts version
-control first; anywhere else it offers to make a fleet repo:
-```bash
-nix registry add fleet github:rezarajan/nixos-fleet-starter   # once per user
-nix run fleet                                  # the menu
-nix run fleet -- install front-desk            # any full command, as below
-```
-In the fleet repo, plain `nix run` runs `fleet` too.
-Inside the dev shell, run `fleet` on its own. It takes you through each step below and every
-task after, shows a summary you can change before anything runs, remembers where you stopped,
-and runs each step in a sandbox. See [guided `fleet`](docs/reference/fleet-guided.md).
+After that, `nix run` in the repo is `fleet`: with no command it is the menu, and
+`nix run . -- install front-desk` runs any command below. `nix develop` gives a shell with
+`fleet`, `set-secret`, `colmena`, `sops` and `tailcat`. Guided `fleet` asks a journey's
+questions on one form (shift+tab goes back to any of them), shows a summary you can change
+before anything runs, remembers where you stopped, and runs each step in a sandbox. See
+[guided `fleet`](docs/reference/fleet-guided.md).
 
 You get:
 
@@ -229,8 +222,12 @@ connection](docs/explanation/remote-provisioning.md).
 flake.nix            lib.mkFleet, the fleet-repo template, checks
 lib/mkFleet.nix      lib.mkFleet: a fleet repo's files into systems, a Colmena hive, the installer and the fleet CLI
 lib/guide.nix        the guided fleet, and the list of settings it offers (from modules/options.nix)
+lib/ask/             fleet-ask: a journey's questions as one form (Go, charmbracelet/huh), with its tests
 modules/options.nix  every setting a fleet repo can hold: the contract that keeps updates safe
 tests/fleet/         a fleet repo from the first release; every release must still evaluate it
+tests/settings.sh    every setting, with every value `fleet set` offers for it
+tests/journeys.sh    the journeys, run as you run them; tests/journeys/expected is what they leave
+tests/terminal.py    guided `fleet set` in a terminal: typing to search, going back, Run
 lib/fleet/           the fleet command: small steps, and each machine's programs built from its config
 modules/             what every machine gets (access.nix decides how it is reached)
 installer/           the fleet's kexec installer and USB image: carry a machine's identity across the switch
@@ -239,5 +236,15 @@ template/            the skeleton of a fleet repo (`nix flake new -t`)
 docs/                tutorials, how-to guides, reference, explanation
 ```
 
-`nix flake check` evaluates the example fleet's machine (every boot loader too), the installer
-and the template's settings, and builds the guide (shellcheck).
+`nix flake check` runs the tests (a few minutes, offline):
+
+| Check | What it holds to |
+| --- | --- |
+| `example-defaults`, `example-host`, `boot-loaders` | `tests/fleet`, a repo from the first release, still evaluates unchanged, to a full system, with every boot loader |
+| `installer`, `template` | The installer evaluates; the template's settings are real ones, with valid values |
+| `guide` | shellcheck on the scripts, and fleet-ask's tests: keypresses on its forms (back with shift+tab, lists made from earlier answers, typed lines) |
+| `settings` | Every setting `fleet set` offers, with every value it offers, applies and lands in the JSON (over 2,000 values); wrong ones are refused |
+| `journeys` | `new`, `init`, `setup`, `add`, `set`, `user-add`/`-remove`, `wifi-add`/`-remove`, `secret` and `remove`, run as you run them (secrets typed on stdin, encrypted with sops), leave `tests/journeys/expected`; then `fleet set` in a terminal, searched by typing and gone back through |
+| `journeys-result` | That repo evaluates to a full system |
+
+`nix flake check --no-build` only evaluates them, in seconds.

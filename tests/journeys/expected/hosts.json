@@ -1,0 +1,6 @@
+{
+  "pc": {
+    "disk": { "encrypt": false },
+    "access": { "ssh": { "enable": true } }
+  }
+}

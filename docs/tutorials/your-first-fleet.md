@@ -18,12 +18,13 @@ Along the way you'll see how the machine stays reachable while it is wiped and r
 ## 1. Create your fleet repo
 
 ```bash
-mkdir my-fleet && cd my-fleet
-nix flake init -t github:rezarajan/nixos-fleet-starter
-jj git init          # or: git init && git add -A
+nix flake new -t github:rezarajan/nixos-fleet-starter my-fleet
+cd my-fleet && nix run . -- init       # git or jj: Nix only sees files version control knows
 nix develop
 ```
-You're now in a shell with `fleet`, `set-secret`, `sops`, `colmena` and `tailcat`.
+You're now in a shell with `fleet`, `set-secret`, `sops`, `colmena` and `tailcat`. (`nix run`
+on its own opens the guided menu instead: `init`, then `setup`, does all of this tutorial's
+setting up.)
 
 ## 2. Describe the fleet
 

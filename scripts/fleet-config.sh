@@ -12,6 +12,7 @@
 # setting's name.
 
 SITE=site.json HOSTS=hosts.json
+NODEFAULT=timeZone # settings without a default, which cannot be unset
 die() { echo "fleet-config: $*" >&2; exit 1; }
 [ -f "$SITE" ] && [ -f "$HOSTS" ] || die "run this in a fleet repo (site.json and hosts.json)"
 
@@ -24,6 +25,8 @@ write() {
 # A machine's entry, without the empty objects an unset leaves behind.
 PRUNE='def prune: if type == "object" then with_entries(.value |= prune | select(.value != {})) else . end;'
 
+# In a pipeline, grep reads all of its input (`>/dev/null`, not -q): with pipefail, -q quitting
+# early makes the writer fail, and a valid value is refused.
 rows() { awk -F'|' '!/^#/ && NF >= 5 { for (i = 1; i <= NF; i++) gsub(/^ +| +$/, "", $i); print $1 "|" $2 "|" $3 "|" $4 "|" $5 }' "$FLEET_SETTINGS"; }
 
 # gen @LIST: the valid values of a setting, one per line (the value first).
@@ -142,7 +145,7 @@ case $cmd in
       *) die "bad kind '$kind'" ;;
     esac
     case $kind in list) ;; *)
-      [ "$st" = timeZone ] || echo "unset" ;; # timeZone has no default
+      [ "$st" = "$NODEFAULT" ] || echo "unset" ;;
     esac
     ;;
 
@@ -154,7 +157,7 @@ case $cmd in
     rest=${rest:-}
     case $verb in
       set | add | remove) [ -n "$rest" ] || die "$verb needs a value" ;;
-      unset | none) ;;
+      unset | none) [ "$st" != "$NODEFAULT" ] || die "$st has no default: set it instead" ;;
       *) die "unknown action '$3'" ;;
     esac
     v=$rest # the whole text, except where a line carries a description after the value
@@ -171,7 +174,7 @@ case $cmd in
       esac
       case $allowed in
         @sshkeys) v=$(sshkey "$rest") ;;
-        @*) gen "$allowed" | awk '{print $1}' | grep -qxF -- "$v" || die "'$v' is not a valid value for $st" ;;
+        @*) gen "$allowed" | awk '{print $1}' | grep -xF -- "$v" >/dev/null || die "'$v' is not a valid value for $st" ;;
         *) ;;
       esac
       case $st in
@@ -203,13 +206,13 @@ case $cmd in
   add-host) # NAME ENCRYPT(yes|no)
     n=$1
     [[ $n =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "'$n' is not a host name (a-z, 0-9 and -)"
-    names machines | grep -qxF -- "$n" && die "'$n' is already a machine"
+    names machines | grep -xF -- "$n" >/dev/null && die "'$n' is already a machine"
     write "$HOSTS" '.[$n] = (if $enc == "yes" then {} else {disk: {encrypt: false}} end)' --arg n "$n" --arg enc "${2:-yes}"
     ;;
 
   remove-host) # NAME
     n=$1
-    names machines | grep -qxF -- "$n" || die "no machine '$n'"
+    names machines | grep -xF -- "$n" >/dev/null || die "no machine '$n'"
     write "$HOSTS" 'del(.[$n])' --arg n "$n"
     rm -rf "hosts/$n"
     drop_secret "tailcat-key-$n"
@@ -218,7 +221,7 @@ case $cmd in
   add-user) # NAME ADMIN(yes|no) PASSWORD(default|yes|no) KEY("add K"|none)
     n=$1
     [[ $n =~ ^[a-z_][a-z0-9_-]*$ ]] || die "'$n' is not a user name (a-z, 0-9, - and _)"
-    if names users | grep -qxF -- "$n"; then echo "fleet-config: $n already exists, left as it is" >&2; exit 0; fi
+    if names users | grep -xF -- "$n" >/dev/null; then echo "fleet-config: $n already exists, left as it is" >&2; exit 0; fi
     key=""
     case ${4:-none} in add\ *) key=$(sshkey "${4#add }") ;; *) ;; esac
     write "$SITE" '.users[$n] = ({}
@@ -234,7 +237,7 @@ case $cmd in
 
   remove-user) # NAME
     n=$1
-    names users | grep -qxF -- "$n" || die "no user '$n'"
+    names users | grep -xF -- "$n" >/dev/null || die "no user '$n'"
     [ "$n" != "$(jq -r .deployUser "$SITE")" ] || die "$n is the deployUser: choose another admin first (fleet set)"
     write "$SITE" 'del(.users[$n])' --arg n "$n"
     drop_secret "password-hash-$n"
@@ -243,14 +246,14 @@ case $cmd in
   add-wifi) # NETWORK SSID HIDDEN(yes|no)
     n=$1
     [[ $n =~ ^[a-z0-9-]+$ ]] || die "'$n' is not a network name (a-z, 0-9 and -)"
-    names networks | grep -qxF -- "$n" && die "network '$n' exists: change it with fleet set"
+    names networks | grep -xF -- "$n" >/dev/null && die "network '$n' exists: change it with fleet set"
     write "$SITE" '.wifi[$n] = ({ssid: $ssid} + (if $hidden == "yes" then {hidden: true} else {} end))' \
       --arg n "$n" --arg ssid "$2" --arg hidden "${3:-no}"
     ;;
 
   remove-wifi) # NETWORK
     n=$1
-    names networks | grep -qxF -- "$n" || die "no network '$n'"
+    names networks | grep -xF -- "$n" >/dev/null || die "no network '$n'"
     write "$SITE" 'del(.wifi[$n])' --arg n "$n"
     drop_secret "wifi-$n"
     ;;

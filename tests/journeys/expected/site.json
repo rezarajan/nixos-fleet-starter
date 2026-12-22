@@ -1,0 +1,27 @@
+{
+  "timeZone": "America/New_York",
+  "locale": "en_US.UTF-8",
+  "keyboardLayout": "de",
+  "deployUser": "admin",
+  "secrets": {
+    "admins": ["YOUR_AGE_KEY"],
+    "agePlugins": []
+  },
+  "access": {
+    "tailscale": { "enable": true },
+    "ssh": { "enable": false, "lan": false },
+    "tailcat": { "provisioning": true, "fallback": false, "allowedClients": [], "region": 301 }
+  },
+  "wifi": {
+    "main": { "ssid": "Office" }
+  },
+  "users": {
+    "admin": {
+      "description": "Remote administrator",
+      "admin": true,
+      "sshKeys": ["YOUR_SSH_KEY", "ssh-ed25519 AAAAtyped typed"]
+    },
+    "alice": {},
+    "bob": { "admin": true, "password": false }
+  }
+}

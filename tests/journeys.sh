@@ -1,0 +1,64 @@
+# The journeys, run as you run them, with the answers given up front (fleet NAME name=value
+# --yes) and the secrets typed on stdin: new, init, setup, add, set, user-add, user-remove,
+# wifi-add, wifi-remove, secret, remove. The repo they leave must match tests/journeys/expected
+# (your keys aside), which the `journeys-result` check evaluates. Run by the `journeys` check
+# (flake.nix), with tests/nix.sh as nix. Then tests/terminal.py drives `fleet set` in a terminal.
+set -euo pipefail
+run() { echo "== fleet $*" >&2; fleet-guide "$@" --yes; }
+refused() { echo "== fleet $* (must be refused)" >&2; if fleet-guide "$@" --yes; then echo "FAIL: it ran" >&2; exit 1; fi; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+mkdir -p "$HOME/.ssh" && ssh-keygen -q -t ed25519 -N "" -f "$HOME/.ssh/id_ed25519" -C test
+key=$HOME/.config/sops/age/keys.txt # made by setup
+
+# The canonical start: a repo from the template, then init, then setup (which needs init).
+cd "$HOME" && nix flake new -t fleet bare && cd bare
+refused setup "key=$key" "sshkey=$HOME/.ssh/id_ed25519" timezone=UTC region=301 people= wifi=
+run init vcs=jj
+[ -d .jj ] && [ -d .git ] || fail "init did not start jj (colocated)"
+
+# `new` does both, from outside a fleet repo.
+cd "$HOME" && run new dir=my-fleet vcs=git && cd my-fleet
+[ -d .git ] || fail "new did not start git"
+
+"$FLEET_SEED_TAILCAT" .fleet-guide/xdg/cache # its relay regions, offline
+printf '%s\n' tskey-first pw-alice pw-alice wifi-pass |
+  run setup "key=$key" "sshkey=$HOME/.ssh/id_ed25519" timezone=America/New_York region=301 people=alice wifi=Office
+run add host=pc encrypt=no
+run add host=office-1 encrypt=yes
+refused add host=pc encrypt=no
+run set "target=machine pc" "setting=access.ssh.enable" "value=set true"
+run set target=fleet-wide setting=keyboardLayout "value=set de"
+run set "target=user admin" setting=sshKeys "value=add ssh-ed25519 AAAAtyped typed"
+run user-add user=bob isadmin=yes haspw=no userkey=none
+printf '%s\n' pw-carol pw-carol |
+  run user-add user=carol isadmin=no haspw=default "userkey=add $HOME/.ssh/id_ed25519.pub"
+refused user-remove user=carol sure_user=no
+run user-remove user=carol sure_user=yes
+printf '%s\n' guest-pass | run wifi-add network=guest "ssid=Guest Wi-Fi" hidden=yes
+run wifi-remove network=guest
+printf '%s\n' tskey-second | run secret "secret=tailscale-auth-key [stored]"
+refused remove host=office-1 sure_host=no
+run remove host=office-1 sure_host=yes
+
+# The secrets: what was typed last, nothing of what was removed.
+secret() { SOPS_AGE_KEY_FILE=$key sops decrypt --extract "[\"$1\"]" secrets/common.yaml 2>/dev/null; }
+[ "$(secret tailscale-auth-key)" = tskey-second ] || fail "tailscale-auth-key is not the last one typed"
+[ "$(secret wifi-main)" = wifi-pass ] || fail "wifi-main is wrong"
+[[ $(secret password-hash-alice) == \$y\$* ]] || fail "alice's password is not a yescrypt hash"
+! secret password-hash-carol >/dev/null || fail "carol's password stayed after she was removed"
+! secret wifi-guest >/dev/null || fail "the guest Wi-Fi passphrase stayed after it was removed"
+
+# The settings, with your keys in place of the ones made here.
+mask() {
+  jq -S --arg age "$(age-keygen -y "$key")" --arg ssh "$(cat "$HOME/.ssh/id_ed25519.pub")" \
+    'walk(if . == $age then "YOUR_AGE_KEY" elif . == $ssh then "YOUR_SSH_KEY" else . end)' "$1"
+}
+for f in site.json hosts.json; do
+  diff -u <(jq -S . "$FLEET_EXPECTED/$f") <(mask "$f") || fail "$f is not tests/journeys/expected/$f"
+done
+echo "journeys: all ran, and left the expected repo"
+
+# The same guide in a terminal: the form, its searches and going back (tests/terminal.py).
+python3 "$FLEET_TERMINAL_TEST" "$(command -v fleet-guide)" "$PWD"
+[ "$(jq -r .keyboardLayout site.json)" = fr ] || fail "fleet set in a terminal did not set keyboardLayout"

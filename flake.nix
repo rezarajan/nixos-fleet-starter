@@ -78,14 +78,12 @@
         path = ./template;
         description = "A private fleet repo: site.json, hosts.json, hosts/, secrets/";
         welcomeText = ''
-          Fleet repo created. Next, from inside it:
+          Fleet repo created. Next:
 
-              nix run github:rezarajan/nixos-fleet-starter
-              (or `nix run fleet`, after `nix registry add fleet github:rezarajan/nixos-fleet-starter`)
+              cd <the folder> && nix run
 
-          It starts version control (Nix needs it), then walks you through setup, adding and
-          installing machines, and day-to-day work. By hand instead: `git init && git add -A`
-          (or `jj git init --colocate && jj st`), then `nix develop`, then `fleet`.
+          It opens the guided fleet: run init (version control: Nix needs it), then setup.
+          After that it walks you through adding and installing machines, and day-to-day work.
         '';
       };
 
@@ -96,6 +94,11 @@
         let
           c = example.nixosConfigurations.pc.config;
           drv = name: d: pkgs.writeText name (builtins.unsafeDiscardOutputDependency d.drvPath);
+          # Tailcat's relay regions come from tailcat.dev, and builds are offline: its cache, seeded.
+          seedTailcat = cache: ''
+            mkdir -p ${cache}/tailcat
+            cp ${./tests/tailcat-derpmap.json} "${cache}/tailcat/derpmap-https%3A%2F%2Ftailcat.dev%2Fderpmap.json.json"
+          '';
         in
         {
           # The disk is chosen from the hardware report, Limine is the default loader, the
@@ -156,7 +159,81 @@
               t.secrets
               t.disk.encrypt
             ] (pkgs.writeText "template" "ok");
-          inherit guide;
+          inherit guide; # builds fleet-ask, whose tests press keys on its forms
+
+          # Every setting `fleet set` offers, with every value it offers (tests/settings.sh).
+          settings =
+            pkgs.runCommand "settings"
+              {
+                nativeBuildInputs = [
+                  guide.fleetConfig
+                ]
+                ++ (with pkgs; [
+                  jq
+                  gawk
+                  diffutils
+                ]);
+                FLEET_SETTINGS = guide.settings;
+              }
+              ''
+                export HOME=$TMPDIR/home && mkdir -p $HOME/.ssh && echo "ssh-ed25519 AAAAfile test" >$HOME/.ssh/test.pub
+                ${seedTailcat "$HOME/.cache"}
+                cp -r ${./template} repo && chmod -R u+w repo && cd repo
+                bash ${./tests/settings.sh} && touch $out
+              '';
+          # The journeys, run as you run them, in a repo made from the template (tests/journeys.sh).
+          journeys =
+            let
+              setSecret = pkgs.writeShellApplication {
+                name = "set-secret";
+                runtimeInputs = with pkgs; [
+                  mkpasswd
+                  sops
+                  gawk
+                  coreutils
+                ];
+                text = builtins.readFile ./scripts/set-secret.sh;
+              };
+              nix = pkgs.writeShellApplication {
+                name = "nix";
+                runtimeInputs = [
+                  setSecret
+                  pkgs.jq
+                  pkgs.coreutils
+                ];
+                text = builtins.readFile ./tests/nix.sh;
+              };
+            in
+            pkgs.runCommand "journeys"
+              {
+                nativeBuildInputs = [
+                  (import ./lib/guide.nix { inherit pkgs nix; })
+                  nix
+                ]
+                ++ (with pkgs; [
+                  openssh
+                  jq
+                  age
+                  sops
+                  diffutils
+                  python3
+                ]);
+                FLEET_TEMPLATE = ./template;
+                FLEET_EXPECTED = ./tests/journeys/expected;
+                FLEET_SEED_TAILCAT = pkgs.writeShellScript "seed-tailcat" (seedTailcat "$1");
+                FLEET_TERMINAL_TEST = ./tests/terminal.py;
+              }
+              ''
+                export HOME=$TMPDIR/home && mkdir -p $HOME
+                bash ${./tests/journeys.sh} && touch $out
+              '';
+          # The repo the journeys leave evaluates to a full system (with tests/fleet's hardware).
+          journeys-result =
+            drv "journeys-result"
+              (mkFleet {
+                root = ./tests/journeys/expected;
+                modules = [ { sops.validateSopsFiles = false; } ];
+              }).nixosConfigurations.pc.config.system.build.toplevel;
         };
 
       # For working on the template itself.

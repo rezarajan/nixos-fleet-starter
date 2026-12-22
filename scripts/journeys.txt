@@ -5,35 +5,39 @@
 #       lines), or nothing (typed). Answers are shared by all journeys.
 #       A list line ending in … is typed: the answer is that line, then what you type.
 #   ! once                                  forget this journey's answers when it is done
+#   A confirmation is a question too (`choose no yes`), so the summary shows it and you can go
+#   back to it; its step refuses unless it is yes.
 #   <title> | <command>                     a step: one shell line, run in the sandbox
 # A command starting with `sudo ` runs as root. $FLEET_WS is the workspace (git ignores it).
 # `fleet-config` (scripts/fleet-config.sh) changes the settings in site.json and hosts.json:
 # every setting in modules/options.nix.
 
-## new | Create your fleet repo from the template
+## new | Create a fleet repo from the template (not needed if you are in one: made with nix flake new)
 ? dir | Folder for the new fleet repo
 ? vcs | Version control | choose git jj
 Create $dir from the template | nix flake new -t github:rezarajan/nixos-fleet-starter "$dir"
 Start $vcs in it | cd "$dir" && if [ "$vcs" = jj ]; then jj git init --colocate && jj status; else git init -q && git add -A; fi
-What next | gum style "Next: cd $dir && nix run fleet -- setup"
+What next | gum style "Next: cd $dir && nix run, then setup"
 
 ## init | Start version control in this fleet repo (Nix needs it)
 ? vcs | Version control | choose git jj
 Start $vcs | if [ "$vcs" = jj ]; then jj git init --colocate && jj status; else git init -q && git add -A; fi
 
-## setup | First-time setup, all guided: your keys, the fleet's settings, its secrets
+## setup | First-time setup, all guided: your keys, the fleet's settings, its secrets (after init)
 ? key | Your age key: it encrypts the fleet's secrets (the last line makes a new one) | filter { ls -1 ~/.config/sops/age/*.txt 2>/dev/null; echo ~/.config/sops/age/keys.txt; } | awk '!s[$0]++'
 ? sshkey | Your SSH key: you log in to the machines with it (the last line makes a new one) | filter { ls -1 ~/.ssh/*.pub 2>/dev/null | sed 's/\.pub$//'; echo ~/.ssh/id_ed25519; } | awk '!s[$0]++'
 ? timezone | The machines' time zone (type to search) | filter awk '!/^#/ {print $3}' "$FLEET_ZONES/zone1970.tab" | sort
 ? region | Tailcat relay region near the machines (type to search) | filter tailcat genkey --region=list
 ? people | People who log in with a password: user names, space-separated (blank for none)
 ? wifi | Wi-Fi network (SSID) for machines without a cable (blank for none)
+Version control is started (init) | [ -e .git ] || [ -d .jj ] || { echo "Nix only sees files that version control knows: run init first" >&2; exit 1; }
 Your age key (made if new) | [ -e "$key" ] || age-keygen -o "$key"
 Your SSH key (made if new) | [ -e "$sshkey" ] || ssh-keygen -t ed25519 -f "$sshkey" -C "fleet admin"
 Time zone | fleet-config apply fleet-wide timeZone "set $timezone"
 Your key may decrypt the secrets | fleet-config apply fleet-wide secrets.admins "add $(age-keygen -y "$key")"
 Your SSH key logs in to the admin account | fleet-config apply "user admin" sshKeys "add $sshkey.pub"
 Tailcat region | fleet-config apply fleet-wide access.tailcat.region "set $region"
+Remove the example account (user) | if fleet-config names users | grep -qx user; then fleet-config remove-user user; fi
 Accounts for $people | for u in $people; do fleet-config add-user "$u" no default none || exit 1; done
 Wi-Fi network | if [ -n "$wifi" ] && ! fleet-config names networks | grep -qx main; then fleet-config add-wifi main "$wifi" no; fi
 Remove the example machine | if fleet-config names machines | grep -qx example-pc; then fleet-config remove-host example-pc; fi
@@ -54,7 +58,8 @@ What next | gum style "Next: fleet install (it runs Linux and you can reach it),
 ## remove | Remove a machine from the fleet (the machine itself is not touched)
 ! once
 ? host | Machine to remove | filter fleet-config names machines
-Make sure | gum confirm "Remove $host: its entry and hosts/$host/ (hardware report, identity). The machine keeps running as it is. Remove it?"
+? sure_host | Remove it: its entry and hosts/<name>/ (hardware report, identity)? The machine keeps running as it is | choose no yes
+Make sure | [ "$sure_host" = yes ] || { echo "Not removed: answer yes to remove it" >&2; exit 1; }
 Remove $host | fleet-config remove-host "$host"
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 Re-encrypt the secrets without it | [ ! -e secrets/fleet.yaml ] || fleet sync
@@ -83,7 +88,8 @@ What next | gum style "Next: fleet deploy. More about $user (groups, more keys):
 ## user-remove | Remove a person from every machine
 ! once
 ? user | Person to remove | filter fleet-config names users
-Make sure | gum confirm "Remove $user from every machine? Their files in /home stay."
+? sure_user | Remove them from every machine? Their files in /home stay | choose no yes
+Make sure | [ "$sure_user" = yes ] || { echo "Not removed: answer yes to remove them" >&2; exit 1; }
 Remove $user | fleet-config remove-user "$user"
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 What next | gum style "Next: fleet deploy"
@@ -146,9 +152,11 @@ Adopt $host | fleet adopt "$host" ${via:+--via "$via"}
 Deploy | colmena apply ${on:+--on "$on"}
 
 ## update | Update the fleet template, check the machines with it, then deploy if you say so
+! once
+? deploy | Deploy to the machines once the check passes? | choose no yes
 Update the fleet template | nix flake update fleet
 Check that every installed machine evaluates (a renamed setting warns: change it with fleet set) | for h in $(fleet-config names machines); do [ ! -e "hosts/$h/facter.json" ] || { nix eval --raw ".#nixosConfigurations.$h.config.system.build.toplevel.drvPath" >/dev/null && echo "$h: ok"; } || exit 1; done
-Deploy (if you say so) | if gum confirm "Deploy to the machines now?"; then colmena apply; fi
+Deploy (if you said so) | if [ "$deploy" = yes ]; then colmena apply; fi
 
 ## connect | Open a shell on a machine
 ? host | Machine | filter fleet-config names machines

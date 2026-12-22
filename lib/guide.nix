@@ -1,9 +1,11 @@
 # The guided side of `fleet` (scripts/fleet-guide.sh, scripts/journeys.txt). It and every step
 # it runs use only the programs below and in `tools`, from the Nix store: FLEET_GUIDE_PATH
-# replaces PATH. `tools` is what a fleet repo adds (its fleet, set-secret, colmena).
+# replaces PATH. `tools` is what a fleet repo adds (its fleet, set-secret, colmena); `nix` is
+# replaced only in the journey tests (tests/journeys.sh).
 {
   pkgs,
   tools ? [ ],
+  nix ? pkgs.nix,
 }:
 let
   inherit (pkgs) lib;
@@ -78,6 +80,15 @@ let
       )
     );
 
+  # A journey's questions as one form you can go back through (lib/ask). Its tests, keypresses
+  # included, run as it builds.
+  fleetAsk = pkgs.buildGoModule {
+    pname = "fleet-ask";
+    version = "1";
+    src = ./ask;
+    vendorHash = "sha256-VPqw652e1Z6Apk9WsSdSTyCuSyXo5JsiMKo7xZHC0TM=";
+  };
+
   # Reads and changes the fleet's settings (site.json, hosts.json): the guide's `set`, `add`, ...
   fleetConfig = pkgs.writeShellApplication {
     name = "fleet-config";
@@ -114,7 +125,6 @@ pkgs.writeShellApplication {
       [
         gum
         bubblewrap
-        nix
         git
         jujutsu
         age
@@ -130,10 +140,15 @@ pkgs.writeShellApplication {
         gnused
         bashInteractive
       ]
-      ++ [ fleetConfig ]
+      ++ [
+        nix
+        fleetAsk
+        fleetConfig
+      ]
       ++ tools
     );
     FLEET_ZONES = "${pkgs.tzdata}/share/zoneinfo"; # time zones, for `fleet setup`
   };
   text = builtins.readFile ../scripts/fleet-guide.sh;
+  passthru = { inherit fleetConfig settings; };
 }
