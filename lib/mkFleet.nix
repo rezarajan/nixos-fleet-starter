@@ -130,7 +130,11 @@ let
     name: system: withFacts:
     lib.nixosSystem {
       inherit system specialArgs;
-      modules = modulesFor' name withFacts;
+      modules = modulesFor' name withFacts ++ [
+        # The architecture before the hardware report says it (the report wins once there is
+        # one): `fleet install` needs it for a machine that has none yet.
+        { nixpkgs.hostPlatform = lib.mkOverride 1500 system; }
+      ];
     };
   # Every machine, ready or not: for its `fleet` commands and the settings check.
   configurations = lib.genAttrs hostNames (name: configFor name (systemOf name) true);

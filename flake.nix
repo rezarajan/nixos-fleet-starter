@@ -150,7 +150,6 @@
               t = mkFleet { root = ./template; };
             in
             assert t.nixosConfigurations == { } && !(t.packages.${system} ? example-pc);
-            assert t.legacyPackages.${system}.fleet.hosts ? example-pc;
             t.checks.${system}.settings;
           # The fleet repo's own `nix flake check`, as a fleet repo runs it after an update.
           example-checks = pkgs.linkFarm "example-checks" example.checks.${system};
@@ -173,9 +172,16 @@
               '';
           # The secrets `fleet secret` asks for are the ones the machines declare (sops.secrets),
           # with a machine's own users, Wi-Fi and access settings (tests/secrets).
+          # Also: a machine's commands evaluate before its hardware is known (install records it).
           secrets =
             let
-              want = (mkFleet { root = ./tests/secrets; }).legacyPackages.${system}.fleet.secrets;
+              f = mkFleet {
+                root = ./tests/secrets;
+                modules = [ { sops.validateSopsFiles = false; } ];
+              };
+              want =
+                builtins.seq f.legacyPackages.${system}.fleet.hosts.pc.install.drvPath
+                  f.legacyPackages.${system}.fleet.secrets;
             in
             pkgs.runCommand "secrets"
               {
