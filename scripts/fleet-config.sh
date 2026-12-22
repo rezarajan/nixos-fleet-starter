@@ -5,7 +5,7 @@
 #
 #   targets | settings T | values T S      the lists the journeys offer
 #   apply T S ACTION                        change a setting: "set V", "unset", "add V", "remove V"
-#   names machines|users|networks|admins    one name per line
+#   names machines|users|networks|zones     one name per line
 #   add-host, remove-host, add-user, remove-user, add-wifi, remove-wifi, secrets
 #
 # T is a target: "fleet-wide", "machine NAME", "user NAME" or "wifi NAME"; S starts with the
@@ -32,7 +32,7 @@ rows() { awk -F'|' '!/^#/ && NF >= 5 { for (i = 1; i <= NF; i++) gsub(/^ +| +$/,
 # gen @LIST: the valid values of a setting, one per line (the value first).
 gen() {
   case $1 in
-    @zones) awk '!/^#/ {print $3}' "$FLEET_ZONES/zone1970.tab" | sort ;;
+    @zones) { echo UTC; awk '!/^#/ {print $3}' "$FLEET_ZONES/zone1970.tab" | sort; } ;;
     @locales) find "$FLEET_LOCALES" -maxdepth 1 -printf '%f\n' | grep -E '^[a-z]{2,3}_[A-Z]{2}$' | sed 's/$/.UTF-8/' ;;
     @layouts) awk '/^! layout/ {on = 1; next} /^!/ {on = 0} on && NF {sub(/^ +/, ""); print}' "$FLEET_XKB" ;;
     @regions) tailcat genkey --region=list 2>&1 ;; # it lists on stderr
@@ -49,7 +49,7 @@ names() {
       { jq -r 'keys[]' "$HOSTS"; for d in hosts/*/default.nix; do [ ! -e "$d" ] || basename "$(dirname "$d")"; done; } | sort -u ;;
     users) jq -r '.users | keys[]' "$SITE" ;;
     networks) jq -r '(.wifi // {}) | keys[]' "$SITE" ;;
-    admins) gen @admins ;;
+    zones) gen @zones ;;
     *) die "no names for '$1'" ;;
   esac
 }
@@ -157,7 +157,7 @@ case $cmd in
     rest=${rest:-}
     case $verb in
       set | add | remove) [ -n "$rest" ] || die "$verb needs a value" ;;
-      unset | none) [ "$st" != "$NODEFAULT" ] || die "$st has no default: set it instead" ;;
+      unset) [ "$st" != "$NODEFAULT" ] || die "$st has no default: set it instead" ;;
       *) die "unknown action '$3'" ;;
     esac
     v=$rest # the whole text, except where a line carries a description after the value
@@ -193,7 +193,7 @@ case $cmd in
     esac
     case $verb in
       set) f='setpath($P; $x)' ;;
-      unset | none) f='delpaths([$P])' ;;
+      unset) f='delpaths([$P])' ;;
       add) f='(getpath($P) // []) as $l | if any($l[]; . == $x) then . else setpath($P; $l + [$x]) end' ;;
       *) f='setpath($P; (getpath($P) // []) - [$x])' ;;
     esac

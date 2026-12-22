@@ -147,7 +147,6 @@ pkgs.writeShellApplication {
       ]
       ++ tools
     );
-    FLEET_ZONES = "${pkgs.tzdata}/share/zoneinfo"; # time zones, for `fleet setup`
     FLEET_TEMPLATE_REF = template;
   };
   text = builtins.readFile ../scripts/fleet-guide.sh;
