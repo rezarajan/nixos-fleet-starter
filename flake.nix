@@ -257,6 +257,31 @@
               }).nixosConfigurations.pc.config.system.build.toplevel;
         };
 
+      # Before a release (needs KVM, a few minutes): `nix build .#boot-test`. The example
+      # fleet's machine, with all its modules, boots: its people exist, SSH answers, and
+      # its admin may use sudo. Not in `checks`, which stay offline and fast.
+      legacyPackages.${system}.boot-test =
+        let
+          fleet = example.legacyPackages.${system}.fleet.nixos;
+        in
+        pkgs.testers.runNixOSTest {
+          name = "fleet-boot";
+          node.specialArgs = fleet.specialArgs;
+          node.pkgsReadOnly = false;
+          nodes.pc = {
+            imports = fleet.modules.pc;
+            virtualisation.memorySize = 4096;
+          };
+          testScript = ''
+            pc.wait_for_unit("multi-user.target")
+            pc.succeed("id admin && id user")
+            pc.wait_for_unit("sshd.service")
+            pc.wait_for_open_port(22)
+            pc.succeed("sudo -l -U admin | grep -q ALL")
+            pc.succeed("test \"$(cat /etc/hostname)\" = pc")
+          '';
+        };
+
       # For working on the template itself.
       devShells.${system}.default = example.devShells.${system}.default;
 

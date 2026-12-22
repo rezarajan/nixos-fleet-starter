@@ -297,6 +297,12 @@ let
       legacyPackages.fleet = {
         inherit (fleetCommand) hosts sync steps;
         inherit sopsConfig;
+        # Each machine's NixOS modules and their arguments, as nixosConfigurations uses them:
+        # for a NixOS test of a machine (the template's boot test).
+        nixos = {
+          inherit specialArgs;
+          modules = lib.genAttrs hostNames modulesFor;
+        };
         # The secrets the machines need (fleet writes the tailcat-key-* ones itself).
         secrets = lib.sort lib.lessThan (
           lib.filter (n: !lib.hasPrefix "tailcat-key-" n) (

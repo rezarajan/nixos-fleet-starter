@@ -282,3 +282,8 @@ docs/                tutorials, how-to guides, reference, explanation
 | `journeys-result` | That repo evaluates to a full system |
 
 `nix flake check --no-build` only evaluates them, in seconds.
+
+Before a release, also boot the example machine in a VM (needs KVM, a few minutes):
+`nix build .#boot-test`. It boots `tests/fleet`'s machine with every fleet module, and checks
+that its people exist, SSH answers, and its admin may use sudo. Remote installs and real
+hardware still need a real run: see the status note above.
