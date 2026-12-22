@@ -250,6 +250,7 @@ connection](docs/explanation/remote-provisioning.md).
 flake.nix            lib.mkFleet, the fleet-repo template, checks
 lib/mkFleet.nix      lib.mkFleet: a fleet repo's files into systems, a Colmena hive, the installer and the fleet CLI
 lib/set-secret.nix   set-secret, with the fleet's sops config
+lib/tailcat-login.nix  what an SSH session over Tailcat runs: a login, so NixOS's PATH is there
 lib/guide.nix        the guided fleet, and the list of settings it offers (from modules/options.nix)
 lib/ask/             fleet-ask: a journey's questions as one form (Go, charmbracelet/huh), with its tests
 modules/options.nix  every setting a fleet repo can hold: the contract that keeps updates safe

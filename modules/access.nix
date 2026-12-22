@@ -39,16 +39,12 @@ let
   fallbackClients =
     lib.optional (cfg.tailcat.fleetClient != null) cfg.tailcat.fleetClient
     ++ cfg.tailcat.allowedClients;
-  hardening = {
-    # Tailcat runs in userspace (no TUN device), but its SSH sessions are root shells, so it
-    # runs as root. Keep the service itself on a short leash.
-    PrivateTmp = true;
-    ProtectKernelModules = true;
-    ProtectKernelLogs = true;
-    LockPersonality = true;
-    # tailcat keeps its SSH host keys under $HOME, which a service does not have.
-    Environment = [ "HOME=/root" ];
-  };
+  # No sandbox: a Tailcat SSH session is a child of its server, so it would inherit one, and
+  # these sessions are root shells for provisioning and break-glass work (kexec, dmesg,
+  # modprobe, the real /tmp). tailcat keeps its SSH host keys under $HOME, which a service
+  # does not have.
+  tailcatService.Environment = [ "HOME=/root" ];
+
 in
 {
   config = lib.mkMerge [
@@ -89,7 +85,7 @@ in
         # `fleet` may have started the same server before activation; take over from it.
         conflicts = [ "fleet-tailcat-provision-pre.service" ];
         unitConfig.ConditionPathExists = "${provisionDir}/server.private.json";
-        serviceConfig = hardening // {
+        serviceConfig = tailcatService // {
           ExecStart = pkgs.writeShellScript "fleet-tailcat-provision" ''
             exec ${tailcat} serve \
               --key=${provisionDir}/server.private.json \
@@ -114,7 +110,7 @@ in
         description = "Break-glass Tailcat access (started by the access watchdog only)";
         after = [ "network-online.target" ];
         wants = [ "network-online.target" ];
-        serviceConfig = hardening // {
+        serviceConfig = tailcatService // {
           ExecStart = lib.escapeShellArgs [
             tailcat
             "serve"
