@@ -222,9 +222,11 @@ sequenceDiagram
 The full version, with the reasons behind each step: [How remote provisioning keeps its
 connection](docs/explanation/remote-provisioning.md).
 
-> **Status:** tested end to end on virtual machines reached only over Tailscale: remote
-> install, adopt, and a blank machine booted from a `fleet image` stick. The Tailcat routes,
-> the fallback watchdog and real hardware are still to test.
+> **Status:** tested end to end on virtual machines: remote install, adopt, and a blank
+> machine booted from a `fleet image` stick, reached over Tailscale; a fresh install over
+> OpenSSH, and a reinstall of that machine over Tailcat alone (switch, install, handover,
+> cleanup); then `nix flake check`, `colmena build` and `nixos-rebuild --target-host` on it.
+> The fallback watchdog and real hardware are still to test.
 
 ## Documentation
 
