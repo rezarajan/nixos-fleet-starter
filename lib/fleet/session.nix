@@ -74,9 +74,9 @@ writeShellApplication {
       User root
       IdentityFile $id/provision_key
       ProxyCommand ${fleet-connect}/bin/fleet-connect $conn/routes
-      UserKnownHostsFile $conn/known_hosts
       # Trust comes from the route (WireGuard: Tailscale or Tailcat); the host key changes at
-      # every stage (old system, installer, new system).
+      # every stage (old system, installer, new system), so none is remembered or compared.
+      UserKnownHostsFile /dev/null
       StrictHostKeyChecking no
       LogLevel ERROR
       ConnectTimeout 30

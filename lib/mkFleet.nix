@@ -332,6 +332,7 @@ let
           fleetCli
           setSecret
           pkgs.nixos-anywhere
+          pkgs.nixos-rebuild # deploy one machine without Colmena: nixos-rebuild switch --target-host
           pkgs.nixos-facter
           pkgs.sops
           pkgs.age
