@@ -21,10 +21,15 @@ writeShellApplication {
                   rm -rf /var/lib/fleet-provision /root/.fleet-carry'"
     sed -i '/^tailcat /d' "$rt/conn/routes"
     sleep 15
-    if [ ! -s "$rt/conn/routes" ]; then
-      echo "    ✓ removal scheduled (in person only: nothing left to check it with)" >&2
-    elif fleet-on "$rt" "$user" 'test ! -e /var/lib/fleet-provision && ! systemctl -q is-active fleet-tailcat-provision fleet-tailcat-provision-pre'; then
+    rc=255 # what ssh exits with when no route answers (none left: in person only)
+    if [ -s "$rt/conn/routes" ]; then
+      rc=0
+      fleet-on "$rt" "$user" 'test ! -e /var/lib/fleet-provision && ! systemctl -q is-active fleet-tailcat-provision fleet-tailcat-provision-pre' || rc=$?
+    fi
+    if [ "$rc" = 0 ]; then
       echo "    ✓ provisioning Tailcat stopped and its key deleted" >&2
+    elif [ "$rc" = 255 ]; then
+      echo "    ✓ removal scheduled (no other route from here to check it with)" >&2
     else
       echo "fleet: provisioning access is still on the machine. Remove it by hand:" >&2
       echo "  sudo systemctl stop fleet-tailcat-provision; sudo rm -rf /var/lib/fleet-provision" >&2
