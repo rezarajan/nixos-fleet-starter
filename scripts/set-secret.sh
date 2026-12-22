@@ -81,4 +81,6 @@ trap 'rm -f "$tmp"' EXIT
 unset value
 mv "$tmp" "$file"
 trap - EXIT
+# Flakes only see files git knows about (in a jj repo too: it is colocated with git).
+git add --intent-to-add -- "$file" 2>/dev/null || true
 echo "Stored $key in $file" >&2

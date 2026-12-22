@@ -7,6 +7,7 @@
   sops,
   gawk,
   coreutils,
+  git,
   agePlugins ? [ ],
   sopsConfigFile ? null,
 }:
@@ -18,6 +19,7 @@ writeShellApplication {
     sops
     gawk
     coreutils
+    git
   ]
   ++ agePlugins;
   text = builtins.readFile ../scripts/set-secret.sh;

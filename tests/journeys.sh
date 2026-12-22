@@ -24,6 +24,8 @@ cd "$HOME" && run new dir=my-fleet vcs=git && cd my-fleet
 "$FLEET_SEED_TAILCAT" "$HOME/.cache" # its relay regions, offline
 printf '%s\n' tskey-first pw-alice pw-alice wifi-pass |
   run setup "key=$key" "sshkey=$HOME/.ssh/id_ed25519" timezone=America/New_York region=301 people=alice wifi=Office
+# Nix sees only what git knows: the secrets setup stored must be tracked.
+git ls-files --error-unmatch secrets/common.yaml >/dev/null || fail "setup left secrets/common.yaml untracked: Nix cannot see it"
 run add host=pc encrypt=no
 run add host=office-1 encrypt=yes
 refused add host=pc encrypt=no
@@ -41,7 +43,8 @@ printf '%s\n' tskey-second | run secret "secret=tailscale-auth-key [stored]"
 refused remove host=office-1 sure_host=no
 run remove host=office-1 sure_host=yes
 
-# The secrets: what was typed last, nothing of what was removed.
+# The secrets: tracked (Nix sees only what git knows), what was typed last, nothing removed.
+git ls-files --error-unmatch secrets/common.yaml >/dev/null || fail "secrets/common.yaml is not tracked: Nix cannot see it"
 secret() { SOPS_AGE_KEY_FILE=$key sops decrypt --extract "[\"$1\"]" secrets/common.yaml 2>/dev/null; }
 [ "$(secret tailscale-auth-key)" = tskey-second ] || fail "tailscale-auth-key is not the last one typed"
 [ "$(secret wifi-main)" = wifi-pass ] || fail "wifi-main is wrong"

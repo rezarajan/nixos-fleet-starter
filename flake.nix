@@ -244,6 +244,7 @@
                   sops
                   diffutils
                   python3
+                  git
                 ]);
                 FLEET_TEMPLATE = ./template;
                 FLEET_EXPECTED = ./tests/journeys/expected;
