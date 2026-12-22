@@ -42,7 +42,7 @@ The machines are the names in `hosts.json`, plus any directory in `hosts/` with 
 | `packages.<system>.installerBoot`, `installerImage` | The installer as a Limine USB image, without any machine's identity. `fleet image` adds that |
 | `packages.<system>.fleet`, `set-secret` | The CLI and the secrets helper |
 | `apps.<system>.fleet`, `devShells.<system>.default` | `nix run .#fleet`, and the dev shell |
-| `legacyPackages.<system>.fleet` | Each machine's `fleet` programs (`hosts.<machine>.install`, ...), and `sopsConfig`, sops's config, read again by `fleet sync` (tools get it as `SOPS_CONFIG`) |
+| `legacyPackages.<system>.fleet` | Each machine's `fleet` programs (`hosts.<machine>.install`, ...), `sopsConfig`, sops's config, read again by `fleet sync` (tools get it as `SOPS_CONFIG`), and `secrets`, the secrets the machines need |
 
 A machine you added but have not installed has its `fleet` programs, but no system yet: it
 needs its hardware report first. So `nix flake check` and `colmena apply` work while it waits.

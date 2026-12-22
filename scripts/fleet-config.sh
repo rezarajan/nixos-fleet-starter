@@ -259,11 +259,12 @@ case $cmd in
     ;;
 
   secrets) # the secrets this fleet needs, and whether each is stored
-    {
-      jq -r 'if (.access.tailscale.enable // true) then "tailscale-auth-key" else empty end' "$SITE"
-      jq -r '.users | to_entries[] | select(if .value | has("password") then .value.password else (.value.admin // false | not) end) | "password-hash-" + .key' "$SITE"
-      jq -r '(.wifi // {}) | keys[] | "wifi-" + .' "$SITE"
-    } | while read -r k; do
+    # Fleet-wide, and each machine (its entry over site.json): a machine's own users or Wi-Fi
+    # need their secrets too. The `secrets` check holds this to what the machines declare.
+    jq -rn --slurpfile s "$SITE" --slurpfile h "$HOSTS" '$s[0] as $s | [$s] + [$h[0][] | $s * .] | map(
+        (if .access.tailscale.enable // true then "tailscale-auth-key" else empty end),
+        (.users // {} | to_entries[] | select(.value | if has("password") then .password else (.admin // false | not) end) | "password-hash-" + .key),
+        (.wifi // {} | keys[] | "wifi-" + .)) | unique[]' | while read -r k; do
       if [ -f secrets/common.yaml ] && sops decrypt --extract "[\"$k\"]" secrets/common.yaml >/dev/null 2>&1; then s=stored; else s=MISSING; fi
       printf '%-34s [%s]\n' "$k" "$s"
     done

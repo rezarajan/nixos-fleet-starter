@@ -171,6 +171,24 @@
                   cat id/provision_key.pub id/tailcat/client.pub id/tailcat/server.private.json; echo; } >got
                 diff -u ${./tests/identity/expected} got && touch $out
               '';
+          # The secrets `fleet secret` asks for are the ones the machines declare (sops.secrets),
+          # with a machine's own users, Wi-Fi and access settings (tests/secrets).
+          secrets =
+            let
+              want = (mkFleet { root = ./tests/secrets; }).legacyPackages.${system}.fleet.secrets;
+            in
+            pkgs.runCommand "secrets"
+              {
+                nativeBuildInputs = [
+                  guide.fleetConfig
+                  pkgs.diffutils
+                ];
+              }
+              ''
+                cp -r ${./tests/secrets} repo && chmod -R u+w repo && cd repo
+                fleet-config secrets | cut -d' ' -f1 >got
+                diff -u ${pkgs.writeText "want" (lib.concatLines want)} got && touch $out
+              '';
           inherit guide; # builds fleet-ask, whose tests press keys on its forms
 
           # Every setting `fleet set` offers, with every value it offers (tests/settings.sh).
@@ -196,16 +214,7 @@
           # The journeys, run as you run them, in a repo made from the template (tests/journeys.sh).
           journeys =
             let
-              setSecret = pkgs.writeShellApplication {
-                name = "set-secret";
-                runtimeInputs = with pkgs; [
-                  mkpasswd
-                  sops
-                  gawk
-                  coreutils
-                ];
-                text = builtins.readFile ./scripts/set-secret.sh;
-              };
+              setSecret = pkgs.callPackage ./lib/set-secret.nix { };
               nix = pkgs.writeShellApplication {
                 name = "nix";
                 runtimeInputs = [

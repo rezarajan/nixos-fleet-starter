@@ -249,11 +249,13 @@ connection](docs/explanation/remote-provisioning.md).
 ```
 flake.nix            lib.mkFleet, the fleet-repo template, checks
 lib/mkFleet.nix      lib.mkFleet: a fleet repo's files into systems, a Colmena hive, the installer and the fleet CLI
+lib/set-secret.nix   set-secret, with the fleet's sops config
 lib/guide.nix        the guided fleet, and the list of settings it offers (from modules/options.nix)
 lib/ask/             fleet-ask: a journey's questions as one form (Go, charmbracelet/huh), with its tests
 modules/options.nix  every setting a fleet repo can hold: the contract that keeps updates safe
 tests/fleet/         a fleet repo from the first release; every release must still evaluate it
 tests/identity/      the keys a fixed seed derives; every release must derive the same
+tests/secrets/       a fleet whose machines need secrets of their own
 tests/settings.sh    every setting, with every value `fleet set` offers for it
 tests/journeys.sh    the journeys, run as you run them; tests/journeys/expected is what they leave
 tests/terminal.py    guided `fleet set` in a terminal: typing to search, going back, Run
@@ -272,6 +274,7 @@ docs/                tutorials, how-to guides, reference, explanation
 | `example-defaults`, `example-host`, `boot-loaders` | `tests/fleet`, a repo from the first release, still evaluates unchanged, to a full system, with every boot loader |
 | `installer`, `template` | The installer evaluates; the template's settings are real ones, with valid values, and its uninstalled machine is left out of `nixosConfigurations` |
 | `example-checks` | `tests/fleet`'s own `nix flake check`, as a fleet repo runs it after an update |
+| `secrets` | The secrets `fleet secret` asks for are exactly those the machines declare, with a machine's own users, Wi-Fi and access settings (`tests/secrets`) |
 | `identity` | The keys derived from a fixed seed are the very ones derived before (`tests/identity/expected`): an update never changes a machine's identity or Tailcat address |
 | `guide` | shellcheck on the scripts, and fleet-ask's tests: keypresses on its forms (back with shift+tab, lists made from earlier answers, typed lines) |
 | `settings` | Every setting `fleet set` offers, with every value it offers, applies and lands in the JSON (over 2,000 values); wrong ones are refused |

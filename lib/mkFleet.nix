@@ -226,18 +226,7 @@ let
         freshConfigs = lib.genAttrs hostNames (name: (configFor name (systemOf name) false).config);
       };
 
-      setSecret = pkgs.writeShellApplication {
-        name = "set-secret";
-        runtimeEnv.SOPS_CONFIG = sopsConfigFile;
-        runtimeInputs = [
-          pkgs.mkpasswd
-          pkgs.sops
-          pkgs.gawk
-          pkgs.coreutils
-        ]
-        ++ agePlugins;
-        text = builtins.readFile ../scripts/set-secret.sh;
-      };
+      setSecret = pkgs.callPackage ./set-secret.nix { inherit agePlugins sopsConfigFile; };
 
       fleetGuide = import ./guide.nix {
         inherit pkgs;
@@ -308,6 +297,12 @@ let
       legacyPackages.fleet = {
         inherit (fleetCommand) hosts sync steps;
         inherit sopsConfig;
+        # The secrets the machines need (fleet writes the tailcat-key-* ones itself).
+        secrets = lib.sort lib.lessThan (
+          lib.filter (n: !lib.hasPrefix "tailcat-key-" n) (
+            lib.unique (lib.concatMap (c: lib.attrNames c.config.sops.secrets) (lib.attrValues configurations))
+          )
+        );
       };
       # `nix run .#fleet`, or just `nix run` in the fleet repo.
       apps = rec {
