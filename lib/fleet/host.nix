@@ -217,7 +217,7 @@ in
         # (as nixos-anywhere and Colmena do).
         PATH="$rt/conn/bin:$PATH" nix copy --no-check-sigs --to ssh-ng://root@fleet-target ${config.system.build.toplevel}
         step "Activating with test (a reboot undoes it)"
-        fleet-activate "$rt" root ${config.system.build.toplevel} test || keep
+        fleet-activate "$rt" root ${config.system.build.toplevel} test ${deploy} || keep
         fleet-wait "$rt" ${deploy} up 300 || keep
         ${verify}
         step "Making it permanent"
