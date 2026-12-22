@@ -307,6 +307,28 @@ let
           inherit specialArgs;
           modules = lib.genAttrs hostNames modulesFor;
         };
+        # What the guided fleet shows of each machine, from its evaluated settings: how far it
+        # is (hardware recorded, installed), its disk and boot loader, and how it is reached.
+        facts = lib.mapAttrs (
+          name: c:
+          let
+            f = c.config.fleet;
+          in
+          {
+            system = systemOf name;
+            ready = isReady name;
+            installed = hasHostFile name "install.json";
+            adopted = !f.disk.manage;
+            encrypt = f.disk.manage && f.disk.encrypt;
+            loader = f.boot.loader;
+            deployUser = f.deployUser;
+            tailscale = f.access.tailscale.enable;
+            ssh = f.access.ssh.enable;
+            lan = f.access.ssh.enable && f.access.ssh.lan;
+            tailcat = f.access.tailcat.provisioning || f.access.tailcat.fallback;
+            fallback = f.access.tailcat.fallback;
+          }
+        ) configurations;
         # The secrets the machines need (fleet writes the tailcat-key-* ones itself).
         secrets = lib.sort lib.lessThan (
           lib.filter (n: !lib.hasPrefix "tailcat-key-" n) (

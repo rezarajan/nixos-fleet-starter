@@ -31,7 +31,7 @@ let
     inherit (call ./on.nix { }) fleet-on fleet-wait;
     fleet-session = call ./session.nix { inherit fleet-connect fleet-derive agePlugins; };
     fleet-provision = call ./provision.nix { inherit fleet-on; };
-    fleet-switch = call ./switch.nix { inherit fleet-on fleet-wait fleet-provision; };
+    fleet-switch = call ./switch.nix { inherit fleet-on fleet-provision; };
     fleet-record = call ./record.nix { inherit fleet-on; };
     fleet-handover = call ./handover.nix { inherit fleet-on; };
     fleet-verify = call ./verify.nix { inherit fleet-on; };

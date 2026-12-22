@@ -8,7 +8,6 @@
   coreutils,
   fleet-on,
   fleet-provision,
-  fleet-wait,
   installer,
 }:
 writeShellApplication {
@@ -16,7 +15,6 @@ writeShellApplication {
   runtimeInputs = [
     coreutils
     fleet-on
-    fleet-wait
     fleet-provision
   ];
   text = ''
@@ -42,12 +40,25 @@ writeShellApplication {
 
     echo "    uploading the installer" >&2
     on 'rm -rf /root/kexec && mkdir -p /root/kexec && tar -C /root/kexec -xzf -' < ${installer}/fleet-kexec-installer-x86_64-linux.tar.gz
+    boot=$(on 'cat /proc/sys/kernel/random/boot_id')
     on /root/kexec/kexec/run >/dev/null 2>&1 || true
-    fleet-wait "$rt" root gone 120 || { echo "fleet: the machine did not switch" >&2; exit 1; }
-    sleep 10
-    if ! { fleet-wait "$rt" root up 600 && on 'test -e /etc/fleet-installer'; }; then
-      echo "fleet: the installer did not come back. Power-cycle the machine: its disk is untouched." >&2; exit 1
-    fi
+    # Switched: it answers from another boot, as the installer. Not "it went away, then came
+    # back": the installer can be back (over Tailcat) before one check notices it was gone.
+    echo "    switching (it reboots into the installer)" >&2
+    deadline=$(( $(date +%s) + 720 ))
+    while :; do
+      now=$(timeout 60 fleet-on "$rt" root 'cat /proc/sys/kernel/random/boot_id; test -e /etc/fleet-installer && echo installer' 2>/dev/null || true)
+      if [ -n "$now" ] && [ "''${now%%$'\n'*}" != "$boot" ]; then
+        case $now in
+          *installer) break ;;
+          *) echo "fleet: the machine rebooted, but not into the installer (kexec failed?). Its disk is untouched: try again." >&2; exit 1 ;;
+        esac
+      fi
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        echo "fleet: the installer did not come back. Power-cycle the machine: its disk is untouched." >&2; exit 1
+      fi
+      sleep 5
+    done
     echo "    ✓ running the fleet installer" >&2
   '';
 }

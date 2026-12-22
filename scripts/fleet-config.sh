@@ -6,7 +6,7 @@
 #   targets | settings T | values T S      the lists the journeys offer
 #   apply T S ACTION                        change a setting: "set V", "unset", "add V", "remove V"
 #   names machines|users|networks|zones     one name per line
-#   add-host, remove-host, add-user, remove-user, add-wifi, remove-wifi, secrets
+#   add-host, remove-host, add-user, remove-user, add-wifi, remove-wifi, secrets, encrypted
 #
 # T is a target: "fleet-wide", "machine NAME", "user NAME" or "wifi NAME"; S starts with the
 # setting's name.
@@ -264,6 +264,11 @@ case $cmd in
       if [ -f secrets/common.yaml ] && sops decrypt --extract "[\"$k\"]" secrets/common.yaml >/dev/null 2>&1; then s=stored; else s=MISSING; fi
       printf '%-34s [%s]\n' "$k" "$s"
     done
+    ;;
+
+  encrypted) # HOST: its name, if fleet install will ask for its disk passphrase
+    system=$(nix eval --impure --raw --expr builtins.currentSystem)
+    [ "$(nix eval --raw ".#legacyPackages.$system.fleet.facts.\"$1\".encrypt" --apply 'e: if e then "yes" else "no"' 2>/dev/null)" != yes ] || echo "$1"
     ;;
 
   keychoices) keychoices ;;

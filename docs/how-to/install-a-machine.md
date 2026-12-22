@@ -39,6 +39,10 @@ first connection. If the machine has no system yet, or you cannot reach it, use
    still on the tailnet under another name. `fleet` waits up to 30 minutes for it to answer
    (`--wait <seconds>` to change that).
    Type the host name when asked. That is your last chance to stop before the disk is erased.
+   If its disk is encrypted (the default), `fleet` then asks for the disk passphrase, twice.
+   You type it at the console on the first boot, so pick one you can type there. It is never
+   stored: it goes to the installer and nowhere else. (Guided `fleet install` asks for it on
+   its form instead.)
 3. Wait. `fleet` prints each stage: sync, connect, switch to the fleet installer, record
    hardware, build, install, hand over, reboot, verify. A typical desktop takes 10 to 30
    minutes, mostly copying the system.
@@ -59,8 +63,9 @@ See [How to recover when provisioning stops](recover-from-a-failed-run.md).
 
 ## Physical machines with disk encryption
 
-The first boot after the install waits for the disk passphrase at the console. Once someone
-has typed it, enroll the TPM so later boots unlock by themselves:
+The first boot after the install waits for the disk passphrase (the one you typed when
+installing) at the console. `fleet` waits for it: the install ends once someone has typed it
+and the machine answers. Then enroll the TPM so later boots unlock by themselves:
 ```bash
 ssh admin@front-desk
 sudo systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 /dev/disk/by-partlabel/disk-main-luks

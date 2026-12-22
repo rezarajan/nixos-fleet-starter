@@ -132,6 +132,7 @@ let
     }
     confirm() {
       [ "$yes" = yes ] && return 0
+      { : </dev/tty; } 2>/dev/null || { echo "fleet: $1 Run this at a terminal, or pass --yes." >&2; exit 1; }
       echo "$1 Type ${name} to continue:" >&2
       read -r answer </dev/tty; [ "$answer" = ${name} ] || { echo "aborted" >&2; exit 1; }
     }
@@ -145,7 +146,7 @@ let
     if [ -s "''${FLEET_SECRETS:-/nonexistent}/disk-passphrase" ]; then
       cp "$FLEET_SECRETS/disk-passphrase" "$rt/disk-passphrase"
     else
-      [ -r /dev/tty ] || { echo "fleet: ${name}'s disk is encrypted: run this at a terminal to type its passphrase" >&2; exit 1; }
+      { : </dev/tty; } 2>/dev/null || { echo "fleet: ${name}'s disk is encrypted: run this at a terminal to type its passphrase" >&2; exit 1; }
       while :; do
         IFS= read -rsp "Disk passphrase for ${name} (typed at boot until a TPM is enrolled): " p </dev/tty; echo >&2
         IFS= read -rsp "Type it again: " p2 </dev/tty; echo >&2
