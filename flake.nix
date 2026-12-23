@@ -44,9 +44,14 @@
         root = ./tests/fleet;
         modules = [ { sops.validateSopsFiles = false; } ]; # its secrets are placeholders
       };
+      layout = mkFleet { root = ./tests/layout; };
     in
     {
-      lib = { inherit mkFleet; };
+      # mkFleet: a fleet repo's flake. mkMachine: a machine's /etc/nixos (lib/machine.nix).
+      lib = {
+        inherit mkFleet;
+        inherit (import ./lib/machine.nix { inherit inputs; }) mkMachine;
+      };
 
       # `nix run github:rezarajan/nixos-fleet-starter` (or `nix run fleet`, with the name in your
       # flake registry): in a fleet repo, that repo's own `fleet`, starting version control
@@ -76,7 +81,7 @@
 
       templates.default = {
         path = ./template;
-        description = "A private fleet repo: site.json, hosts.json, hosts/, secrets/";
+        description = "A private fleet repo: site.json, hosts/managed, hosts/local, secrets/";
         welcomeText = ''
           Fleet repo created. Next:
 
@@ -188,6 +193,51 @@
               diff -u ${./tests/secrets/expected} ${pkgs.writeText "got" got} && touch $out
             '';
           inherit guide; # builds the app (fleet-tui), whose tests press keys on its forms
+          # The layout (tests/layout): sealed and open machines in hosts/managed, one in hosts/local,
+          # shared/, and a machine of the first layout (hosts.json) beside them. Each evaluates;
+          # Colmena gets the sealed ones only; nothing deploys the local one.
+          layout =
+            assert
+              lib.attrNames layout.colmenaHive.nodes == [
+                "old"
+                "server"
+              ];
+            assert
+              lib.mapAttrs (_: f: [
+                f.kind
+                f.sealed
+              ]) layout.legacyPackages.${system}.fleet.facts == {
+                kiosk = [
+                  "local"
+                  false
+                ];
+                laptop = [
+                  "managed"
+                  false
+                ];
+                old = [
+                  "legacy"
+                  true
+                ];
+                server = [
+                  "managed"
+                  true
+                ];
+              };
+            pkgs.linkFarm "layout" layout.checks.${system};
+          # A machine's /etc/nixos (fleet export) is tests/layout-export/laptop, file for file, and
+          # builds the very system the fleet repo builds for it: `nixos-rebuild switch` on the
+          # machine and `fleet deploy` give the same result.
+          export =
+            let
+              same =
+                a: b: a.config.system.build.toplevel.drvPath == b.config.system.build.toplevel.drvPath;
+              onMachine = (self.lib.mkMachine { root = ./tests/layout-export/laptop; }).nixosConfigurations.laptop;
+            in
+            assert same onMachine layout.nixosConfigurations.laptop;
+            pkgs.runCommand "export" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
+              diff -r ${layout.legacyPackages.${system}.fleet.exports.laptop} ${./tests/layout-export/laptop} && touch $out
+            '';
 
           # Every setting `fleet set` offers, with every value it offers (tests/settings.sh).
           settings =

@@ -1,0 +1,9 @@
+{
+  "old": {
+    "access": {
+      "ssh": {
+        "enable": true
+      }
+    }
+  }
+}

@@ -4,37 +4,38 @@
 #
 # and the file names are decided here, never there:
 #
-#   site.json            fleet-wide settings: fleet.* (modules/options.nix), as every machine's defaults
-#   hosts.json           the machines: name -> its own fleet.* settings
-#   hosts/<name>/        what `fleet` records about a machine (facter.json, install.json,
-#                        identity.json), and optionally a default.nix (a NixOS module; a
-#                        directory with one is a machine by itself)
-#   secrets/common.yaml  the secrets, encrypted with sops
+#   site.json                 fleet-wide settings: fleet.* (modules/options.nix), as every machine's defaults
+#   hosts/managed/<name>/     a machine the fleet keeps configuring (sealed, or not: fleet.sealed)
+#   hosts/local/<name>/       a machine installed once, then on its own
+#     host.json               its own fleet.* settings
+#     configuration.nix       its own NixOS module (and hardware-configuration.nix, and any file they import)
+#     facter.json install.json identity.json   what `fleet` recorded about it
+#   shared/default.nix        NixOS modules for every machine (optional)
+#   secrets/common.yaml       the secrets, encrypted with sops
+#
+# The first layout is read too, unchanged: hosts.json (name -> its settings) and hosts/<name>/
+# (what fleet recorded, and an optional default.nix). Its machines are managed and sealed.
 { inputs }:
 {
   root,
   # Extra NixOS modules for every machine.
   modules ? [ ],
   # The CPU architectures `nix flake show` lists every machine for, and `fleet` runs on. A
-  # machine whose entry in hosts.json says `"system": "aarch64-linux"` is listed only for that one.
+  # machine whose settings say `"system": "aarch64-linux"` is listed only for that one.
   systems ? [
     "x86_64-linux"
     "aarch64-linux"
   ],
 }:
 let
-  inherit (inputs)
-    nixpkgs
-    disko
-    sops-nix
-    colmena
-    ;
+  inherit (inputs) nixpkgs colmena;
   lib = nixpkgs.lib;
+  machine = import ./machine.nix { inherit inputs; };
   hostsDir = root + "/hosts";
   secretsFile = root + "/secrets/common.yaml";
-  hosts = lib.importJSON (root + "/hosts.json");
+  opt = p: if builtins.pathExists p then p else null;
 
-  # site.json: defaults for every machine (a machine's hosts.json entry wins).
+  # site.json: defaults for every machine (a machine's own settings win).
   siteModule = {
     _file = root + "/site.json"; # so a warning or error names the file
     fleet = lib.mkDefault (lib.importJSON (root + "/site.json"));
@@ -49,18 +50,66 @@ let
       ];
     }).config.fleet;
 
-  dirHosts =
-    if builtins.pathExists hostsDir then
-      builtins.attrNames (
-        lib.filterAttrs (
-          name: type: type == "directory" && builtins.pathExists (hostsDir + "/${name}/default.nix")
-        ) (builtins.readDir hostsDir)
-      )
+  # The machines: kind (managed, local, or legacy: the first layout), where its folder is
+  # (rel: from the repo's root), its settings, and its NixOS module.
+  subdirs =
+    d:
+    if builtins.pathExists d then
+      builtins.attrNames (lib.filterAttrs (_: t: t == "directory") (builtins.readDir d))
     else
       [ ];
-  hostNames = lib.unique (builtins.attrNames hosts ++ dirHosts);
+  legacyFile = root + "/hosts.json";
+  legacy = if builtins.pathExists legacyFile then lib.importJSON legacyFile else { };
+  legacyNames = lib.unique (
+    builtins.attrNames legacy
+    ++ lib.filter (
+      n: !(lib.elem n [ "managed" "local" ]) && builtins.pathExists (hostsDir + "/${n}/default.nix")
+    ) (subdirs hostsDir)
+  );
+  ofKind =
+    kind:
+    map (name: {
+      inherit name kind;
+      rel = "hosts/${kind}/${name}";
+    }) (lib.filter (n: builtins.pathExists (hostsDir + "/${kind}/${n}/host.json")) (subdirs (hostsDir + "/${kind}")));
+  found =
+    map (name: {
+      inherit name;
+      kind = "legacy";
+      rel = "hosts/${name}";
+    }) legacyNames
+    ++ ofKind "managed"
+    ++ ofKind "local";
+  info = lib.listToAttrs (
+    map (
+      m:
+      let
+        dir = root + "/${m.rel}";
+      in
+      lib.nameValuePair m.name (
+        m
+        // {
+          inherit dir;
+          settings = if m.kind == "legacy" then legacy.${m.name} or { } else lib.importJSON (dir + "/host.json");
+          hostFile = if m.kind == "legacy" then legacyFile else dir + "/host.json";
+          configuration =
+            if m.kind == "legacy" then
+              (if builtins.pathExists (dir + "/default.nix") then dir else null)
+            else
+              opt (dir + "/configuration.nix");
+        }
+      )
+    ) found
+  );
+  hostNames =
+    let
+      all = map (m: m.name) found;
+      twice = lib.filter (n: lib.count (x: x == n) all > 1) (lib.unique all);
+    in
+    assert lib.assertMsg (twice == [ ]) "a machine is in two places (hosts/managed, hosts/local, hosts.json): ${toString twice}";
+    lib.attrNames info;
 
-  hostFile = name: file: hostsDir + "/${name}/${file}";
+  hostFile = name: file: info.${name}.dir + "/${file}";
   hasHostFile = name: file: builtins.pathExists (hostFile name file);
 
   # A machine is ready once its hardware is recorded (hosts/<name>/facter.json, by `fleet
@@ -70,60 +119,34 @@ let
   isReady = name: hasHostFile name "facter.json";
   readyNames = lib.filter isReady hostNames;
 
-  # A machine's architecture: what hosts.json declares, else what its hardware report says.
+  # A machine's architecture: what its settings declare, else what its hardware report says.
   declared =
     name:
-    hosts.${name}.system
+    info.${name}.settings.system
       or (if isReady name then (lib.importJSON (hostFile name "facter.json")).system or null else null);
   systemOf = name: if declared name != null then declared name else lib.head systems;
   systemsOf = name: if declared name != null then [ (declared name) ] else systems;
 
   specialArgs = { inherit secretsFile; };
 
+  # A machine's modules: the very ones its /etc/nixos builds with (lib/machine.nix), then the
+  # `modules` given to mkFleet (which /etc/nixos does not get: use shared/ for those).
   modulesFor = name: modulesFor' name true;
   modulesFor' =
     name: withFacts:
-    [
-      disko.nixosModules.disko
-      sops-nix.nixosModules.sops
-      ../modules
-      siteModule
-      {
-        _file = root + "/hosts.json";
-        fleet = hosts.${name} or { };
-      }
-      (
-        { lib, ... }:
-        {
-          networking.hostName = name;
-          # The fleet's Tailcat client, recorded with the machine's identity.
-          fleet.access.tailcat.fleetClient = lib.mkIf (hasHostFile name "identity.json") (
-            (lib.importJSON (hostFile name "identity.json")).tailcatClient or null
-          );
-          # Recorded by `fleet install` from the machine itself.
-          hardware.facter.reportPath = lib.mkIf (hasHostFile name "facter.json") (
-            lib.mkDefault (hostFile name "facter.json")
-          );
-        }
-      )
-    ]
-    ++ lib.optionals withFacts [
-      # Facts fixed at install time (install.json, written by `fleet install`): the NixOS
-      # release it was installed with, and the bootloader its disk layout was made for. A
-      # machine not installed yet gets the current release and the fleet's default loader.
-      (
-        { lib, ... }:
-        let
-          facts =
-            if hasHostFile name "install.json" then lib.importJSON (hostFile name "install.json") else { };
-        in
-        {
-          system.stateVersion = facts.stateVersion or (lib.mkDefault lib.trivial.release);
-          fleet.boot.loader = lib.mkIf (facts ? bootLoader) (lib.mkForce facts.bootLoader);
-        }
-      )
-    ]
-    ++ lib.optional (hasHostFile name "default.nix") (hostsDir + "/${name}")
+    let
+      i = info.${name};
+    in
+    machine.modules {
+      inherit name withFacts;
+      inherit (i) kind hostFile configuration;
+      site = root + "/site.json";
+      host = i.settings;
+      identity = opt (hostFile name "identity.json");
+      install = opt (hostFile name "install.json");
+      facter = opt (hostFile name "facter.json");
+      shared = opt (root + "/shared");
+    }
     ++ modules;
 
   configFor =
@@ -140,8 +163,58 @@ let
   configurations = lib.genAttrs hostNames (name: configFor name (systemOf name) true);
   nixosConfigurations = lib.genAttrs readyNames (name: configurations.${name});
 
-  # Machines with no remote access path are operated in person; Colmena cannot reach them.
-  remoteHosts = lib.filter (name: configurations.${name}.config.fleet.access.remote) readyNames;
+  # Machines with no remote access path are operated in person; nothing deploys them. Colmena
+  # deploys the sealed ones; `fleet deploy` sends the others their part of /etc/nixos.
+  sealed = name: configurations.${name}.config.fleet.sealed;
+  deployable = lib.filter (
+    name: info.${name}.kind != "local" && configurations.${name}.config.fleet.access.remote
+  ) readyNames;
+  remoteHosts = lib.filter sealed deployable;
+  openHosts = lib.filter (name: !sealed name) deployable;
+
+  # A machine's /etc/nixos: its flake (the fleet repo's inputs, as locked), the fleet's part
+  # (fleet/), and its own files (everything else in its folder). lib/machine.nix builds it.
+  lockFile = root + "/flake.lock";
+  lock = if builtins.pathExists lockFile then lib.importJSON lockFile else null;
+  flakeInputs =
+    if lock == null then
+      [ ''inputs.fleet.url = "github:rezarajan/nixos-fleet-starter";'' ]
+    else
+      let
+        rootInputs = lock.nodes.${lock.root}.inputs;
+        follows = l: ''"${lib.concatStringsSep "/" l}"'';
+      in
+      assert lib.assertMsg (rootInputs ? fleet) "flake.nix: the fleet template must be the input named fleet";
+      lib.concatLists (
+        lib.mapAttrsToList (
+          n: ref:
+          if lib.isList ref then
+            [ "inputs.${n}.follows = ${follows ref};" ]
+          else
+            let
+              node = lock.nodes.${ref};
+            in
+            [ ''inputs.${n}.url = "${builtins.flakeRefToString node.original}";'' ]
+            ++ lib.optional (!(node.flake or true)) "inputs.${n}.flake = false;"
+            ++ lib.mapAttrsToList (s: l: "inputs.${n}.inputs.${s}.follows = ${follows l};") (
+              lib.filterAttrs (_: lib.isList) (node.inputs or { })
+            )
+        ) rootInputs
+      );
+  flakeNix = builtins.toFile "flake.nix" ''
+    # This machine's flake: `sudo nixos-rebuild switch` builds it. Written by fleet, as are
+    # flake.lock and fleet/; change configuration.nix and hardware-configuration.nix.
+    {
+      ${lib.concatStringsSep "\n  " flakeInputs}
+      outputs = { fleet, ... }: fleet.lib.mkMachine { root = ./.; };
+    }
+  '';
+  fleetReadme = builtins.toFile "README" ''
+    The fleet's part of this machine: replaced whole by `fleet deploy`, so changes made here
+    are lost. Change ../configuration.nix instead (an option set here is overridden there with
+    lib.mkForce). machine.json says which machine this is; the rest is described in the
+    fleet template's lib/machine.nix.
+  '';
 
   # One kexec installer for the whole fleet (x86_64: kexec and the USB image's boot files are).
   # It carries each machine's identity across kexec at run time, so it holds nothing
@@ -154,7 +227,7 @@ let
       siteModule # the fleet's Wi-Fi networks
       inputs.nixos-images.nixosModules.kexec-installer
       inputs.nixos-images.nixosModules.noninteractive
-      sops-nix.nixosModules.sops
+      inputs.sops-nix.nixosModules.sops
       ../installer
       { _module.args.kexecRunSrc = inputs.nixos-images + "/nix/kexec-installer/kexec-run.sh"; }
     ];
@@ -211,6 +284,43 @@ let
       # so nothing writes a .sops.yaml into the repo.
       sopsConfigFile = pkgs.writeText "sops.yaml" sopsConfig;
 
+      # Each machine's /etc/nixos (lib/machine.nix), as `fleet install` and `fleet deploy`
+      # send it. A machine of the first layout has none: `fleet migrate` moves it first.
+      exports = lib.genAttrs hostNames (
+        name:
+        let
+          i = info.${name};
+          machineJson = builtins.toFile "machine.json" (
+            builtins.toJSON {
+              inherit name;
+              inherit (i) kind;
+              system = systemOf name;
+            }
+          );
+          copy = from: to: lib.optionalString (builtins.pathExists from) "cp -r ${from} $out/${to}\n";
+        in
+        if i.kind == "legacy" then
+          throw "${name} is described in hosts.json (the first layout): move it to hosts/managed first, with fleet migrate"
+        else
+          pkgs.runCommand "fleet-export-${name}" { } (
+            ''
+              cp -r ${i.dir} $out && chmod -R u+w $out
+              rm -f $out/host.json $out/install.json $out/identity.json
+              mkdir $out/fleet
+              cp ${flakeNix} $out/flake.nix
+              cp ${fleetReadme} $out/fleet/README
+              cp ${machineJson} $out/fleet/machine.json
+              cp ${i.dir + "/host.json"} $out/fleet/host.json
+              cp ${root + "/site.json"} $out/fleet/site.json
+            ''
+            + copy lockFile "flake.lock"
+            + copy (i.dir + "/install.json") "fleet/install.json"
+            + copy (i.dir + "/identity.json") "fleet/identity.json"
+            + copy secretsFile "fleet/common.yaml"
+            + copy (root + "/shared") "fleet/shared"
+          )
+      );
+
       # The `fleet` command: each machine's programs, built from its configuration (lib/fleet/).
       fleetCommand = import ./fleet {
         inherit
@@ -223,7 +333,13 @@ let
           installer
           installerImage
           ;
-        inherit sopsConfigFile agePlugins;
+        inherit sopsConfigFile agePlugins exports;
+        colmena = colmena.packages.${system}.colmena;
+        machines = lib.mapAttrs (name: i: {
+          inherit (i) kind rel;
+          sealed = sealed name;
+        }) info;
+        inherit remoteHosts openHosts;
         nixosConfigurations = configurations;
         # Each machine as a fresh install would see it (without its recorded install facts):
         # a reinstall gets the configured boot loader, not the one recorded last time.
@@ -300,7 +416,7 @@ let
       # sopsConfig: who decrypts what, read again by `fleet sync` after it records an identity.
       legacyPackages.fleet = {
         inherit (fleetCommand) hosts sync steps;
-        inherit sopsConfig;
+        inherit sopsConfig exports;
         # Each machine's NixOS modules and their arguments, as nixosConfigurations uses them:
         # for a NixOS test of a machine (the template's boot test).
         nixos = {
@@ -315,6 +431,8 @@ let
             f = c.config.fleet;
           in
           {
+            inherit (info.${name}) kind rel;
+            sealed = f.sealed;
             system = systemOf name;
             ready = isReady name;
             installed = hasHostFile name "install.json";
@@ -370,8 +488,9 @@ in
 {
   inherit nixosConfigurations;
 
-  # `colmena apply` uses this. Same nixpkgs and module list as above, so both build the same
-  # system; only the built-in NixOS manual differs (it lists Colmena's deployment.* options).
+  # `colmena apply` uses this, for the sealed machines. Same nixpkgs and module list as above,
+  # so both build the same system; only the built-in NixOS manual differs (it lists Colmena's
+  # deployment.* options).
   colmenaHive = colmena.lib.makeHive (
     {
       meta = {

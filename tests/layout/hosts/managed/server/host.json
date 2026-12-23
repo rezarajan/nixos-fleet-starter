@@ -1,0 +1,5 @@
+{
+  "sealed": true,
+  "disk": { "encrypt": false },
+  "access": { "ssh": { "enable": true } }
+}

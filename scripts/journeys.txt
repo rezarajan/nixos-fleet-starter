@@ -67,10 +67,11 @@ What next | note: Next: add a machine. Change anything later with set, user-add,
 ## add | Add a machine
 ! once
 ? host | Machine name (its hostname and tailnet name: a-z, 0-9 and -)
+? kind | How it is kept (open: yours to change too; sealed: only the fleet changes it; local: on its own once installed) | filter fleet-config kinds
 ? encrypt | Encrypt its disk? (its passphrase is asked when you install it; no if nobody can type it at boot, e.g. a VM) | choose yes no
-Add $host | fleet-config add-host "$host" "$encrypt"
+Add $host | fleet-config add-host "$host" "$encrypt" "${kind%% *}"
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-What next | note: Next: install (it runs Linux and you can reach it), usb (a new PC), or reach. More of its settings: set.
+What next | note: Next: install (it runs Linux and you can reach it), usb (a new PC), or reach. Its folder: hosts/managed/$host or hosts/local/$host (configuration.nix is its own NixOS module). More of its settings: set.
 
 ## install | Install a machine over the network (it runs Linux and you can reach it)
 ! wipe $host
@@ -105,7 +106,7 @@ Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git a
 ! confirm $host
 ? host | Machine to adopt
 ? via | Route to it, e.g. ssh:root@192.168.1.20 or tailscale:old-name (blank: its tailnet name, then Tailcat)
-Describe it in hosts/$host (you) | you: Describe it in hosts/$host/default.nix and facter.json (docs/how-to/adopt-a-machine.md), then go on.
+Describe it (you) | you: Add it first (add), then in its folder (hosts/managed/$host): disk.manage false in host.json, and its facter.json (docs/how-to/adopt-a-machine.md). Then go on.
 Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 Adopt $host | fleet adopt "$host" ${via:+--via "$via"} --yes
 
@@ -186,9 +187,23 @@ Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add
 
 ### Day to day
 
-## deploy | Deploy changes to the machines (those installed: their hardware is recorded)
+## deploy | Deploy changes to the machines (installed ones; local machines are on their own)
 ? on | Machines to deploy, comma-separated (blank: all)
-Deploy | colmena apply ${on:+--on "$on"}
+Deploy | fleet deploy ${on:+"$on"}
+
+## hardware | Record a machine's hardware again, after you changed it (a new GPU, more RAM)
+! once
+? host | Machine | filter fleet-config names machines
+Record its hardware | fleet hardware "$host"
+Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
+What next | note: Next: commit it, then deploy $host.
+
+## fetch | Copy a machine's own changes (its /etc/nixos) into the fleet repo
+! once
+? host | Machine (one that is not sealed) | filter fleet-config names machines
+Copy its own files | fleet fetch "$host"
+Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
+What next | note: Next: review them (git diff), then commit. They are its own: deploy keeps them as they are.
 
 ## update | Update the fleet template, check every machine with it, then deploy if you say so
 ! once
@@ -196,4 +211,13 @@ Deploy | colmena apply ${on:+--on "$on"}
 Update the fleet template (flake.lock) | nix flake update fleet
 Check every machine with it (a renamed setting warns: change it with fleet set) | nix flake check
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-Deploy (if you said so) | if [ "$deploy" = yes ]; then colmena apply; fi
+Deploy (if you said so) | if [ "$deploy" = yes ]; then fleet deploy; fi
+
+## migrate | Move the machines of hosts.json into hosts/managed (sealed, as they are)
+! once
+? sure | Move hosts.json and hosts/<name>/ into hosts/managed/<name>/? What they build stays the same | choose no yes
+Make sure | [ "$sure" = yes ] || { echo "Not moved: answer yes to move them" >&2; exit 1; }
+Move them | fleet-config migrate
+Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
+Check every machine | nix flake check
+What next | note: Next: commit. A machine you want to change on itself too: set its sealed to false (set), then deploy it.

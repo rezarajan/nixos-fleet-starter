@@ -1,5 +1,6 @@
 # fleet-config: read and change the fleet's settings, for the guided `fleet` (journeys.txt).
-# The settings are data: site.json (fleet-wide, people, Wi-Fi) and hosts.json (the machines).
+# The settings are data: site.json (fleet-wide, people, Wi-Fi), and each machine's host.json
+# in hosts/managed/<name>/ or hosts/local/<name>/ (or its entry in hosts.json, the first layout).
 # Run in the fleet repo. Which settings exist, and their valid values: $FLEET_SETTINGS, made
 # from modules/options.nix (lib/guide.nix).
 #
@@ -7,14 +8,35 @@
 #   apply T S ACTION                        change a setting: "set V", "unset", "add V", "remove V"
 #   names machines|users|networks|zones     one name per line
 #   add-host, remove-host, add-user, remove-user, add-wifi, remove-wifi, secrets, encrypted
+#   kinds                                   how a machine can be kept (for add)
+#   migrate                                 hosts.json's machines into hosts/managed, sealed
 #
 # T is a target: "fleet-wide", "machine NAME", "user NAME" or "wifi NAME"; S starts with the
 # setting's name.
 
-SITE=site.json HOSTS=hosts.json
+SITE=site.json HOSTS=hosts.json # hosts.json: the first layout, read and changed where it is
 NODEFAULT=timeZone # settings without a default, which cannot be unset
 die() { echo "fleet-config: $*" >&2; exit 1; }
-[ -f "$SITE" ] && [ -f "$HOSTS" ] || die "run this in a fleet repo (site.json and hosts.json)"
+[ -f "$SITE" ] || die "run this in a fleet repo (site.json)"
+
+# hostdir NAME: a machine's folder in the current layout (hosts/managed or hosts/local), if any.
+hostdir() {
+  local k
+  for k in managed local; do
+    if [ -f "hosts/$k/$1/host.json" ]; then
+      echo "hosts/$k/$1"
+      return 0
+    fi
+  done
+  return 1
+}
+legacy() { [ -f "$HOSTS" ] && jq -e --arg n "$1" 'has($n)' "$HOSTS" >/dev/null; }
+# The machines of the first layout: hosts.json's, and hosts/<name>/ with a default.nix.
+legacy_names() {
+  local f
+  [ ! -f "$HOSTS" ] || jq -r 'keys[]' "$HOSTS"
+  for f in hosts/*/default.nix; do [ ! -e "$f" ] || basename "$(dirname "$f")"; done
+}
 
 # write FILE FILTER [jq options]: change a JSON file in place.
 write() {
@@ -46,7 +68,10 @@ gen() {
 names() {
   case $1 in
     machines)
-      { jq -r 'keys[]' "$HOSTS"; for d in hosts/*/default.nix; do [ ! -e "$d" ] || basename "$(dirname "$d")"; done; } | sort -u ;;
+      {
+        legacy_names
+        for d in hosts/managed/*/host.json hosts/local/*/host.json; do [ ! -e "$d" ] || basename "$(dirname "$d")"; done
+      } | grep -vxE 'managed|local' | sort -u ;;
     users) jq -r '.users | keys[]' "$SITE" ;;
     networks) jq -r '(.wifi // {}) | keys[]' "$SITE" ;;
     zones) gen @zones ;;
@@ -61,8 +86,14 @@ resolve() {
   name=${name:-}
   case $scope in
     fleet-wide) rs=site file=$SITE base='[]' ;;
-    machine) rs=machine file=$HOSTS base=$(jq -nc --arg n "$name" '[$n]')
-      jq -e --arg n "$name" 'has($n)' "$HOSTS" >/dev/null || die "no machine '$name' in $HOSTS" ;;
+    machine) rs=machine
+      if d=$(hostdir "$name"); then
+        file=$d/host.json base='[]'
+      elif legacy "$name"; then
+        file=$HOSTS base=$(jq -nc --arg n "$name" '[$n]')
+      else
+        die "no machine '$name'"
+      fi ;;
     user) rs=user file=$SITE base=$(jq -nc --arg n "$name" '["users", $n]')
       jq -e --arg n "$name" '.users | has($n)' "$SITE" >/dev/null || die "no user '$name'" ;;
     wifi) rs=wifi file=$SITE base=$(jq -nc --arg n "$name" '["wifi", $n]')
@@ -198,24 +229,85 @@ case $cmd in
       *) f='setpath($P; (getpath($P) // []) - [$x])' ;;
     esac
     f='($b + ($p | split("."))) as $P | '$f
-    [ "$rs" != machine ] || f="$f | .[\$n] |= prune"
+    if [ "$rs" = machine ]; then
+      if [ "$file" = "$HOSTS" ]; then f="$f | .[\$n] |= prune"; else f="$f | prune"; fi
+    fi
     write "$file" "$PRUNE $f" --argjson b "$base" --arg p "$st" --argjson x "$json" --arg n "$name"
     echo "fleet-config: ${rs/site/fleet-wide} ${name:+$name }$st: $3" >&2
     ;;
 
-  add-host) # NAME ENCRYPT(yes|no)
-    n=$1
+  kinds) # for the add journey: the first word is the kind
+    echo "open      the fleet sends its part; you change the rest on it, in /etc/nixos (personal, development)"
+    echo "sealed    only the fleet changes it, from this repo (servers, labs, CI/CD)"
+    echo "local     installed once, then on its own: nothing more from the fleet"
+    ;;
+
+  add-host) # NAME ENCRYPT(yes|no) [KIND(open|sealed|local)]
+    n=$1 kind=${3:-open}
+    kind=${kind%% *}
     [[ $n =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "'$n' is not a host name (a-z, 0-9 and -)"
+    [[ $n != managed && $n != local ]] || die "'$n' is the name of a folder in hosts/: choose another"
     names machines | grep -xF -- "$n" >/dev/null && die "'$n' is already a machine"
-    write "$HOSTS" '.[$n] = (if $enc == "yes" then {} else {disk: {encrypt: false}} end)' --arg n "$n" --arg enc "${2:-yes}"
+    case $kind in
+      open | sealed) d=hosts/managed/$n ;;
+      local) d=hosts/local/$n ;;
+      *) die "'$kind' is not open, sealed or local" ;;
+    esac
+    mkdir -p "$d"
+    jq -n --arg enc "${2:-yes}" --arg kind "$kind" \
+      '(if $kind == "sealed" then {sealed: true} else {} end) + (if $enc == "yes" then {} else {disk: {encrypt: false}} end)' >"$d/host.json"
+    cat >"$d/configuration.nix" <<'EOF'
+# This machine's own NixOS configuration: add to it as on any NixOS machine.
+# The fleet's settings for it (people, Wi-Fi, how it is reached) are kept in the fleet repo.
+{ ... }:
+{
+  imports = [ ./hardware-configuration.nix ];
+}
+EOF
+    cat >"$d/hardware-configuration.nix" <<'EOF'
+# This machine's hardware: facter.json (from nixos-facter), recorded when it was installed.
+# After a hardware change, record it again: `sudo fleet-hardware` on the machine, or
+# `fleet hardware <name>` in the fleet repo. Add hardware settings of your own here.
+{ lib, ... }:
+{
+  hardware.facter.reportPath = lib.mkIf (builtins.pathExists ./facter.json) ./facter.json;
+}
+EOF
+    echo "fleet-config: added $d ($kind)" >&2
     ;;
 
   remove-host) # NAME
     n=$1
+    [[ $n =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "'$n' is not a host name"
     names machines | grep -xF -- "$n" >/dev/null || die "no machine '$n'"
-    write "$HOSTS" 'del(.[$n])' --arg n "$n"
-    rm -rf "hosts/$n"
+    if legacy "$n"; then write "$HOSTS" 'del(.[$n])' --arg n "$n"; fi
+    rm -rf "hosts/managed/$n" "hosts/local/$n" "hosts/$n"
     drop_secret "tailcat-key-$n"
+    ;;
+
+  migrate) # the first layout (hosts.json, hosts/<name>/) into hosts/managed/<name>/, sealed as before
+    moved=0
+    for n in $(legacy_names | grep -vxE 'managed|local' | sort -u); do
+      if hostdir "$n" >/dev/null; then die "$n is in hosts.json and in hosts/managed or hosts/local: keep one"; fi
+      d=hosts/managed/$n
+      mkdir -p "$d"
+      if [ -d "hosts/$n" ]; then
+        for f in "hosts/$n"/* "hosts/$n"/.[!.]*; do [ ! -e "$f" ] || mv "$f" "$d/"; done
+        rmdir "hosts/$n"
+      fi
+      # Its NixOS module keeps its name (default.nix): configuration.nix imports it.
+      if [ -f "$d/default.nix" ] && [ ! -f "$d/configuration.nix" ]; then
+        printf '%s\n' "# This machine's own NixOS configuration: its default.nix, from before the move." \
+          '{ imports = [ ./default.nix ]; }' >"$d/configuration.nix"
+      fi
+      { if legacy "$n"; then jq --arg n "$n" '.[$n]' "$HOSTS"; else echo '{}'; fi; } |
+        jq 'if has("sealed") then . else {sealed: true} + . end' >"$d/host.json"
+      echo "fleet-config: $n -> $d (sealed, as it was)" >&2
+      moved=$((moved + 1))
+    done
+    [ "$moved" -gt 0 ] || die "nothing to move: no hosts.json, and no hosts/<name>/default.nix"
+    rm -f "$HOSTS"
+    echo "fleet-config: moved $moved machine(s); what they build is unchanged (nix flake check)" >&2
     ;;
 
   add-user) # NAME ADMIN(yes|no) PASSWORD(default|yes|no) KEY("add K"|none)

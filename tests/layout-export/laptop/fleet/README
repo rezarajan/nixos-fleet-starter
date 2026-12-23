@@ -1,0 +1,4 @@
+The fleet's part of this machine: replaced whole by `fleet deploy`, so changes made here
+are lost. Change ../configuration.nix instead (an option set here is overridden there with
+lib.mkForce). machine.json says which machine this is; the rest is described in the
+fleet template's lib/machine.nix.

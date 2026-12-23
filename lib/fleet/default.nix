@@ -20,6 +20,11 @@
   installerImage,
   sopsConfigFile,
   agePlugins,
+  exports,
+  colmena,
+  machines,
+  remoteHosts,
+  openHosts,
 }:
 let
   inherit (pkgs) writeShellApplication;
@@ -43,7 +48,9 @@ let
   hosts = lib.genAttrs hostNames (
     name:
     call ./host.nix {
-      inherit name system;
+      inherit name system colmena;
+      inherit (machines.${name}) kind rel sealed;
+      export = exports.${name};
       steps = lib.attrValues steps;
       config = nixosConfigurations.${name}.config;
       freshLoader = freshConfigs.${name}.fleet.boot.loader;
@@ -64,6 +71,7 @@ let
       (toString tc.generation)
       (if tc.region == null then "0" else toString tc.region)
       (if tc.fallback then "1" else "0")
+      machines.${name}.rel
     ]
   ) hostNames;
 
@@ -101,16 +109,16 @@ let
         echo "    ✓ created the fleet seed (secrets/fleet.yaml, admins only)" >&2
       fi
 
-      while read -r host idgen tcgen region fallback; do
+      while read -r host idgen tcgen region fallback rel; do
         id=$rt/$host; mkdir -p "$id"
         sops decrypt --extract '["seed"]' "$seed" | fleet-derive "$host" "$idgen" "$tcgen" "$region" "$id"
         pub=$id/ssh_host_ed25519_key.pub
-        mkdir -p "$flake/hosts/$host"
+        mkdir -p "$flake/$rel"
         jq -n --arg ssh "$(cut -d' ' -f1-2 "$pub")" --arg age "$(ssh-to-age < "$pub")" \
           --arg tailcat "$(cat "$id/tailcat/client.pub")" '{ssh: $ssh, age: $age, tailcatClient: $tailcat}' > "$id/identity.json"
-        if ! cmp -s "$id/identity.json" "$flake/hosts/$host/identity.json"; then
-          cp "$id/identity.json" "$flake/hosts/$host/identity.json"; track "$flake/hosts/$host/identity.json"
-          echo "    ✓ recorded hosts/$host/identity.json" >&2
+        if ! cmp -s "$id/identity.json" "$flake/$rel/identity.json"; then
+          cp "$id/identity.json" "$flake/$rel/identity.json"; track "$flake/$rel/identity.json"
+          echo "    ✓ recorded $rel/identity.json" >&2
         fi
         if [ "$fallback" = 1 ]; then
           [ -f "$common" ] || { echo "fleet: $host has the Tailcat fallback on, but secrets/common.yaml does not exist yet (set-secret creates it)" >&2; exit 1; }
@@ -132,12 +140,19 @@ let
 
   dispatcher = writeShellApplication {
     name = "fleet";
-    runtimeInputs = [ pkgs.nix ];
+    runtimeInputs = [
+      pkgs.nix
+      colmena
+    ];
     text = ''
       usage() {
         cat >&2 <<'EOF'
       usage: fleet install   <host> [--via <route>] [--wait <seconds>] [--yes]
              fleet adopt     <host> [--via <route>] [--wait <seconds>] [--yes]
+             fleet deploy    [<host>...]  (all the installed machines the fleet keeps configuring)
+             fleet hardware  <host> [--via <route>]   record its hardware again
+             fleet fetch     <host> [--via <route>]   copy its own files (/etc/nixos) into the repo
+             fleet export    <host> --out <dir>       its /etc/nixos, as install and deploy send it
              fleet image     <host> --out <file>
              fleet connect   <host> [--via <route>] [--user <name>]
              fleet address   <host>
@@ -168,7 +183,26 @@ let
       at="$FLEET_FLAKE#legacyPackages.${system}.fleet"
       case "''${1:-}" in
         sync) shift; exec nix run "$at.sync" -- "$@" ;;
-        install | adopt | image | connect | address | bootstrap)
+        deploy)
+          # Sealed machines all at once (Colmena); the others one by one: each builds itself.
+          shift
+          sealed=(${toString remoteHosts}) open=(${toString openHosts})
+          if [ $# -eq 0 ]; then on=("''${sealed[@]}" "''${open[@]}"); else IFS=', ' read -ra on <<<"$*"; fi
+          [ ''${#on[@]} -gt 0 ] || { echo "fleet: no machine to deploy: none is installed yet (or reachable remotely)" >&2; exit 1; }
+          col=() rest=()
+          for h in "''${on[@]}"; do
+            case " ''${sealed[*]} " in *" $h "*) col+=("$h") ;; *) rest+=("$h") ;; esac
+          done
+          if [ ''${#col[@]} -gt 0 ]; then
+            echo "==> Deploying the sealed machines: ''${col[*]}" >&2
+            (cd "$FLEET_FLAKE" && colmena apply --on "$(IFS=,; echo "''${col[*]}")")
+          fi
+          for h in "''${rest[@]}"; do nix run "$at.hosts.\"$h\".deploy"; done ;;
+        export)
+          [ $# -ge 2 ] || usage
+          host=$2; shift 2
+          exec nix run "$at.hosts.\"$host\".export" -- "$@" ;;
+        hardware | fetch | install | adopt | image | connect | address | bootstrap)
           [ $# -ge 2 ] || usage
           cmd=$1 host=$2; shift 2
           # Sync first: the installer and the USB image embed the encrypted secrets, so a new

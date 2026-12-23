@@ -26,9 +26,12 @@ printf '%s\n' tskey-first pw-alice pw-alice wifi-pass |
   run setup "key=$key" "sshkey=$HOME/.ssh/id_ed25519" timezone=America/New_York region=301 people=alice wifi=Office
 # Nix sees only what git knows: the secrets setup stored must be tracked.
 git ls-files --error-unmatch secrets/common.yaml >/dev/null || fail "setup left secrets/common.yaml untracked: Nix cannot see it"
-run add host=pc encrypt=no
-run add host=office-1 encrypt=yes
-refused add host=pc encrypt=no
+run add host=pc kind=sealed encrypt=no
+run add host=office-1 "kind=open      the fleet sends its part" encrypt=yes
+run add host=kiosk kind=local encrypt=no
+refused add host=pc kind=open encrypt=no
+[ -f hosts/managed/office-1/configuration.nix ] && [ -f hosts/local/kiosk/hardware-configuration.nix ] ||
+  fail "add did not make the machines' folders"
 run set "target=machine pc" "setting=access.ssh.enable" "value=set true"
 run set target=fleet-wide setting=keyboardLayout "value=set de"
 run set "target=user admin" setting=sshKeys "value=add ssh-ed25519 AAAAtyped typed"
@@ -42,6 +45,8 @@ run wifi-remove network=guest
 printf '%s\n' tskey-second | run secret "secret=tailscale-auth-key [stored]"
 refused remove host=office-1 sure_host=no
 run remove host=office-1 sure_host=yes
+run remove host=kiosk sure_host=yes
+[ ! -e hosts/managed/office-1 ] && [ ! -e hosts/local/kiosk ] || fail "remove left a machine's folder"
 
 # The secrets: tracked (Nix sees only what git knows), what was typed last, nothing removed.
 git ls-files --error-unmatch secrets/common.yaml >/dev/null || fail "secrets/common.yaml is not tracked: Nix cannot see it"
@@ -57,8 +62,11 @@ mask() {
   jq -S --arg age "$(age-keygen -y "$key")" --arg ssh "$(cat "$HOME/.ssh/id_ed25519.pub")" \
     'walk(if . == $age then "YOUR_AGE_KEY" elif . == $ssh then "YOUR_SSH_KEY" else . end)' "$1"
 }
-for f in site.json hosts.json; do
+for f in site.json hosts/managed/pc/host.json; do
   diff -u <(jq -S . "$FLEET_EXPECTED/$f") <(mask "$f") || fail "$f is not tests/journeys/expected/$f"
+done
+for f in configuration.nix hardware-configuration.nix; do
+  diff -u "$FLEET_EXPECTED/hosts/managed/pc/$f" "hosts/managed/pc/$f" || fail "hosts/managed/pc/$f is not the expected one"
 done
 echo "journeys: all ran, and left the expected repo"
 

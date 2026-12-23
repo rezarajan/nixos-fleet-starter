@@ -3,9 +3,14 @@
 # Some wrong values must be refused. Run by the `settings` check (flake.nix) in a copy of the
 # template, with $FLEET_SETTINGS (the settings list) and an SSH key in ~/.ssh.
 set -euo pipefail
-fleet-config add-host pc yes
+fleet-config add-host pc yes open
 fleet-config add-wifi office Office no
-cp site.json site.orig && cp hosts.json hosts.orig
+# The settings files (site.json, each machine's host.json): saved, then put back after each change.
+files=(site.json hosts/managed/*/host.json)
+save() { for f in "${files[@]}"; do cp "$f" "$f.orig"; done; }
+restore() { for f in "${files[@]}"; do cp "$f.orig" "$f"; done; }
+same() { for f in "${files[@]}"; do cmp -s "$f" "$f.orig" || return 1; done; }
+save
 tested=0 failed=0
 fail() { echo "FAIL: $*" >&2; failed=$((failed + 1)); }
 
@@ -27,7 +32,7 @@ check() {
   v=${v:-}
   case $t in
     fleet-wide) file=site.json path='[]' scope=site ;;
-    machine\ *) file=hosts.json path="[\"${t#machine }\"]" scope=machine ;;
+    machine\ *) file=hosts/managed/${t#machine }/host.json path='[]' scope=machine ;;
     user\ *) file=site.json path="[\"users\",\"${t#user }\"]" scope=user ;;
     wifi\ *) file=site.json path="[\"wifi\",\"${t#wifi }\"]" scope=wifi ;;
   esac
@@ -62,7 +67,7 @@ while read -r t; do
         line="${line%…} $(typed "$st" "$kind")" ;; esac
       case $line in remove\ *) continue ;; esac # each add is removed again above
       check "$t" "$st" "$line"
-      cp site.orig site.json && cp hosts.orig hosts.json
+      restore
     done < <(fleet-config values "$t" "$st")
   done < <(fleet-config settings "$t")
 done < <(fleet-config targets | awk '{ print ($1 == "fleet-wide") ? $1 : $1 " " $2 }')
@@ -75,7 +80,7 @@ for bad in "fleet-wide|timeZone|set Mars/Base" "fleet-wide|access.tailcat.region
   IFS='|' read -r t st action <<<"$bad"
   tested=$((tested + 1))
   if fleet-config apply "$t" "$st" "$action" 2>/dev/null; then fail "$t $st: $action was accepted"; fi
-  cmp -s site.json site.orig && cmp -s hosts.json hosts.orig || fail "$t $st: refused $action changed the files"
+  same || fail "$t $st: refused $action changed the files"
 done
 
 echo "settings: $tested values, $failed failed"

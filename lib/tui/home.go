@@ -362,13 +362,22 @@ func (h *home) dashView(width, height int) string {
 				glyph, state = s.Warn.Render("○"), s.Warn.Render("not installed")
 			}
 		}
-		name := s.Text.Bold(true).Render(fmt.Sprintf("%-14s", m))
+		name, bar := s.Text.Bold(true).Render(fmt.Sprintf("%-14s", m)), " "
 		if h.machines && i == h.msel {
-			name = s.Accent.Render("▌") + s.Title.Render(fmt.Sprintf("%-13s", m))
+			name, bar = s.Title.Render(fmt.Sprintf("%-14s", m)), s.Accent.Render("▌")
 		}
-		b = append(b, " "+glyph+" "+name+" "+state)
+		b = append(b, bar+glyph+" "+name+" "+state)
 		if known {
 			var tags []string
+			// How it is kept: only by the fleet, by the fleet and on itself, or on its own.
+			switch {
+			case f.Kind == "local":
+				tags = append(tags, s.Badge("local", s.P.Warn))
+			case f.Sealed:
+				tags = append(tags, s.Badge("sealed", s.P.Info))
+			default:
+				tags = append(tags, s.Badge("open", s.P.Ok))
+			}
 			if f.Tailscale {
 				tags = append(tags, s.Badge("tailnet", s.P.Info))
 			}

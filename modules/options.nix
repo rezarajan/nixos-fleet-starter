@@ -47,6 +47,9 @@ in
       default = "admin";
       description = "The admin account fleet and Colmena log in as (needs an SSH key)";
     };
+    # A machine in hosts/managed/: whether only the fleet changes it. Machines in hosts/local/
+    # are never sealed; a machine described in the old hosts.json is, unless it says otherwise.
+    sealed = bool false "Only the fleet changes it (CI/CD), and it has no /etc/nixos. Off: the fleet sends its part to /etc/nixos, and you change the rest there";
 
     secrets = {
       admins = strs "Age recipients (age1...) who can decrypt the secrets, the fleet seed included";

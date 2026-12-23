@@ -4,7 +4,13 @@
 # generations. Each program is a short, straight list of the steps in this directory.
 #
 #   install   connect, switch to the fleet installer, record its hardware, then `finish`
-#   finish    (second half of install: needs the recorded hardware, so it is built after)
+#   finish    (second half of install: needs the recorded hardware, so it is built after);
+#             a machine that is not sealed gets its /etc/nixos (`export`)
+#   deploy    sealed: Colmena. Otherwise: send the fleet's part of /etc/nixos, build on the
+#             machine with its own files, switch
+#   export    its /etc/nixos, written to a folder
+#   hardware  record its hardware again (and, if not sealed, in its /etc/nixos)
+#   fetch     copy its own files from /etc/nixos into its folder in the fleet repo
 #   adopt     connect, install identity, activate with test, verify, switch, clean up
 #   image     USB stick image carrying this machine's identity
 #   connect   a shell, over whichever route answers
@@ -16,9 +22,17 @@
   coreutils,
   nix,
   nixos-anywhere,
+  git,
+  jq,
+  gnutar,
+  colmena,
   steps,
   system,
   name,
+  kind,
+  rel,
+  sealed,
+  export,
   config,
   freshLoader,
   hasInstallFacts,
@@ -29,6 +43,9 @@ let
   usesTailcat = tc.provisioning || tc.fallback;
   deploy = config.fleet.deployUser;
   bool = b: if b then "1" else "0";
+  # It has an /etc/nixos of its own: not sealed, and in the current layout (export).
+  withEtc = !sealed && kind != "legacy";
+  migrateFirst = "${name} is not sealed, but is described in hosts.json (the first layout): move it to hosts/managed first: fleet migrate";
   # `uname -m` of the architecture this machine is built for, checked on the real machine.
   cpu = lib.head (lib.splitString "-" config.nixpkgs.hostPlatform.system);
 
@@ -103,6 +120,9 @@ let
         coreutils
         nix
         nixos-anywhere
+        git
+        jq
+        gnutar
       ];
       text = session opts + text;
     };
@@ -188,7 +208,7 @@ in
         step "Switching ${name} to the fleet installer"
         fleet-switch "$rt" ${name}
         step "Recording ${name}'s hardware"
-        fleet-record "$rt" "$flake" ${name} ${lib.trivial.release} ${freshLoader}
+        fleet-record "$rt" "$flake" ${rel} ${lib.trivial.release} ${freshLoader}
         step "Building ${name}"
         nix run "$flake#legacyPackages.${system}.fleet.hosts.${name}.finish" -- "$rt"
       '';
@@ -204,6 +224,10 @@ in
       rt=$1
       step() { echo "==> $*" >&2; }
       keep() { echo "fleet: stopped. The provisioning access stays: fleet connect ${name}" >&2; exit 1; }
+      ${lib.optionalString withEtc ''
+        # Its own /etc/nixos: the fleet's part, and its configuration.nix to change there.
+        mkdir -p "$rt/extra/etc" && cp -r --no-preserve=mode ${export} "$rt/extra/etc/nixos"
+      ''}
       step "Installing ${name} on ${config.disko.devices.disk.main.device} (${config.fleet.boot.loader})"
       PATH="$rt/conn/bin:$PATH" nixos-anywhere --phases disko,install \
         --store-paths ${config.system.build.diskoScript} ${config.system.build.toplevel} \
@@ -218,6 +242,7 @@ in
       fi
       ${verifyThenClean}
       step "${name} is installed and reachable as configured"
+      ${lib.optionalString withEtc ''echo "    its configuration is in /etc/nixos on it: change configuration.nix there, then sudo nixos-rebuild switch" >&2''}
     '';
   };
 
@@ -248,6 +273,143 @@ in
         fleet-activate "$rt" ${deploy} ${config.system.build.toplevel} switch || keep
         ${clean}
         step "${name} adopted and reachable as configured"
+      '';
+
+  # Sealed: Colmena builds it here and sends the system. Otherwise the machine builds itself:
+  # it gets the fleet's part of /etc/nixos (flake.nix, flake.lock, fleet/), keeps its own
+  # files, builds with both, and only then is its /etc/nixos replaced and the system switched.
+  deploy =
+    if kind == "local" then
+      refuse "deploy" "${name} is a local machine: once installed it is on its own (move it to hosts/managed for the fleet to deploy it)"
+    else if !config.fleet.access.remote then
+      refuse "deploy" "${name} has no remote access path: it is operated in person"
+    else if sealed then
+      writeShellApplication {
+        name = "fleet-deploy-${name}";
+        runtimeInputs = [ colmena ];
+        text = ''cd "''${FLEET_FLAKE:-$PWD}" && exec colmena apply --on ${name}'';
+      }
+    else if !withEtc then
+      refuse "deploy" migrateFirst
+    else
+      program "deploy" [ "via" ] ''
+        on() { fleet-on "$rt" ${deploy} "$@"; }
+        step "Connecting to ${name}"
+        fleet-wait "$rt" ${deploy} up 300 || { echo "fleet: ${name} does not answer (fleet connect ${name}, or --via <route>)" >&2; exit 1; }
+        if on 'test -L /etc/nixos'; then
+          echo "fleet: /etc/nixos on ${name} is a link (to a checkout of the fleet repo): pull there, then sudo nixos-rebuild switch" >&2
+          exit 1
+        fi
+        step "Sending the fleet's part of its /etc/nixos"
+        tar -C ${export} -c . | on 'rm -rf /var/lib/fleet-deploy && mkdir -p /var/lib/fleet-deploy/next && tar -C /var/lib/fleet-deploy/next -x --no-same-owner'
+        # Its own files stay its own: they replace the copies just sent (from the fleet repo).
+        on 'sh -s' <<'EOF'
+        set -e
+        n=/var/lib/fleet-deploy/next
+        chmod -R u+w "$n"
+        if [ -f /etc/nixos/fleet/machine.json ]; then
+          tar -C /etc/nixos -c --exclude=./fleet --exclude=./flake.nix --exclude=./flake.lock --exclude=./result . | tar -C "$n" -x
+        elif [ -e /etc/nixos ]; then
+          echo "    ! its /etc/nixos was not the fleet's: it is kept as /etc/nixos.before-fleet" >&2
+        fi
+        EOF
+        step "Building ${name} on it, with its own configuration.nix"
+        on 'sh -s' <<'EOF' || { echo "fleet: ${name} did not build: nothing changed on it. The error is above (its configuration.nix, or the fleet's part)" >&2; exit 1; }
+        set -e
+        nix --extra-experimental-features 'nix-command flakes' build --no-write-lock-file \
+          --out-link /var/lib/fleet-deploy/result \
+          "path:/var/lib/fleet-deploy/next#nixosConfigurations.${name}.config.system.build.toplevel"
+        EOF
+        step "Switching ${name}"
+        on 'sh -s' <<'EOF'
+        set -e
+        if [ -e /etc/nixos ] && [ ! -f /etc/nixos/fleet/machine.json ]; then rm -rf /etc/nixos.before-fleet; mv /etc/nixos /etc/nixos.before-fleet; fi
+        rm -rf /etc/nixos.fleet-old
+        if [ -e /etc/nixos ]; then mv /etc/nixos /etc/nixos.fleet-old; fi
+        mv /var/lib/fleet-deploy/next /etc/nixos
+        rm -rf /etc/nixos.fleet-old
+        EOF
+        fleet-activate "$rt" ${deploy} "$(on 'readlink -f /var/lib/fleet-deploy/result')" switch || { echo "fleet: ${name} did not switch: its new /etc/nixos is in place; see above" >&2; exit 1; }
+        fleet-wait "$rt" ${deploy} up 300 || { echo "fleet: ${name} does not answer after the switch: fleet connect ${name}" >&2; exit 1; }
+        step "${name} is deployed: the fleet's part, with its own configuration.nix"
+      '';
+
+  export =
+    if kind == "legacy" then
+      refuse "export" "${name} is described in hosts.json (the first layout): move it to hosts/managed first: fleet migrate"
+    else
+      writeShellApplication {
+        name = "fleet-export-${name}";
+        runtimeInputs = [ coreutils ];
+        text = ''
+          out=""
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              --out) out=$2; shift ;;
+              *) echo "fleet: unknown option $1" >&2; exit 2 ;;
+            esac
+            shift
+          done
+          [ -n "$out" ] || { echo "usage: fleet export ${name} --out <dir>" >&2; exit 2; }
+          mkdir -p "$out"
+          # The fleet's files are replaced; the machine's own are written only where it has none.
+          rm -rf "$out/fleet"
+          cp -r --no-preserve=mode ${export}/fleet "$out/fleet"
+          cp --no-preserve=mode ${export}/flake.nix "$out/flake.nix"
+          if [ -e ${export}/flake.lock ]; then cp --no-preserve=mode ${export}/flake.lock "$out/flake.lock"; fi
+          (cd ${export} && find . -path ./fleet -prune -o -type f ! -path ./flake.nix ! -path ./flake.lock -print) |
+            while read -r f; do
+              [ -e "$out/$f" ] || { mkdir -p "$out/$(dirname "$f")"; cp --no-preserve=mode "${export}/$f" "$out/$f"; }
+            done
+          echo "fleet: wrote ${name}'s /etc/nixos in $out (its own files kept where there were some)" >&2
+        '';
+      };
+
+  hardware =
+    if !hasInstallFacts then
+      refuse "hardware" "${name} is not installed yet: fleet install records its hardware"
+    else
+      program "hardware" [ "via" ] ''
+        step "Connecting to ${name}"
+        fleet-wait "$rt" ${deploy} up 300 || { echo "fleet: ${name} does not answer (fleet connect ${name}, or --via <route>)" >&2; exit 1; }
+        step "Recording ${name}'s hardware"
+        fleet-on "$rt" ${deploy} nixos-facter > "$rt/facter.json" || { echo "fleet: nixos-facter did not run on ${name} (deploy it once with this release first)" >&2; exit 1; }
+        jq -e .hardware "$rt/facter.json" >/dev/null || { echo "fleet: no hardware report" >&2; exit 1; }
+        if cmp -s "$rt/facter.json" "$flake/${rel}/facter.json"; then
+          echo "    ✓ unchanged since it was recorded" >&2; exit 0
+        fi
+        cp "$rt/facter.json" "$flake/${rel}/facter.json"
+        git -C "$flake" add --intent-to-add -- "$flake/${rel}/facter.json"
+        echo "    ✓ recorded ${rel}/facter.json" >&2
+        ${
+          if withEtc then
+            ''
+              if fleet-on "$rt" ${deploy} 'test -f /etc/nixos/fleet/machine.json' 2>/dev/null; then
+                fleet-on "$rt" ${deploy} 'install -m 644 /dev/stdin /etc/nixos/facter.json' < "$rt/facter.json"
+                echo "    ✓ and in /etc/nixos/facter.json on it" >&2
+              fi
+              step "Next: commit it, then fleet deploy ${name} (or sudo nixos-rebuild switch on it)"
+            ''
+          else
+            ''step "Next: commit it, then fleet deploy ${name}"''
+        }
+      '';
+
+  fetch =
+    if !withEtc then
+      refuse "fetch" "${name} is sealed: its folder in the fleet repo already is its whole configuration"
+    else
+      program "fetch" [ "via" ] ''
+        step "Connecting to ${name}"
+        fleet-wait "$rt" ${deploy} up 300 || { echo "fleet: ${name} does not answer (fleet connect ${name}, or --via <route>)" >&2; exit 1; }
+        fleet-on "$rt" ${deploy} 'test -f /etc/nixos/fleet/machine.json' ||
+          { echo "fleet: ${name} has no /etc/nixos from the fleet (or it is linked to a checkout of the repo)" >&2; exit 1; }
+        step "Copying its own files from /etc/nixos into ${rel}"
+        fleet-on "$rt" ${deploy} 'tar -C /etc/nixos -c --exclude=./fleet --exclude=./flake.nix --exclude=./flake.lock --exclude=./result .' |
+          tar -C "$flake/${rel}" -x --no-same-owner --no-same-permissions
+        git -C "$flake" add --intent-to-add -- "$flake/${rel}"
+        git -C "$flake" status --short -- "${rel}" >&2 || true
+        step "Copied: see git diff, then commit (a file deleted on it stays here: delete it too)"
       '';
 
   image = program "image" [ "out" ] ''

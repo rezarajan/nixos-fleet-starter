@@ -1,6 +1,6 @@
 package main
 
-// What the home screen shows of the fleet. site.json and hosts.json are read at once; what Nix
+// What the home screen shows of the fleet. site.json and the machines' folders are read at once; what Nix
 // makes of each machine (facts) and which secrets are stored come in the background, as they
 // take a moment (an evaluation, and sops).
 
@@ -31,6 +31,8 @@ type Person struct {
 
 // Facts: one machine, as Nix evaluated it (legacyPackages.<system>.fleet.facts).
 type Facts struct {
+	Kind      string `json:"kind"` // managed, local, or legacy (hosts.json)
+	Sealed    bool   `json:"sealed"`
 	System    string `json:"system"`
 	Ready     bool   `json:"ready"`
 	Installed bool   `json:"installed"`
@@ -86,14 +88,23 @@ func loadFleet(root string) Fleet {
 	for n := range hosts {
 		f.Machines = append(f.Machines, n)
 	}
-	// A directory with a default.nix is a machine by itself.
-	if ds, err := os.ReadDir(filepath.Join(root, "hosts")); err == nil {
+	// A folder with a host.json in hosts/managed or hosts/local; in the first layout, a folder
+	// with a default.nix is a machine by itself.
+	add := func(dir, file string) {
+		ds, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			return
+		}
 		for _, d := range ds {
-			if _, err := os.Stat(filepath.Join(root, "hosts", d.Name(), "default.nix")); err == nil && d.IsDir() && !slices.Contains(f.Machines, d.Name()) {
-				f.Machines = append(f.Machines, d.Name())
+			n := d.Name()
+			if _, err := os.Stat(filepath.Join(root, dir, n, file)); err == nil && d.IsDir() && !slices.Contains(f.Machines, n) {
+				f.Machines = append(f.Machines, n)
 			}
 		}
 	}
+	add("hosts/managed", "host.json")
+	add("hosts/local", "host.json")
+	add("hosts", "default.nix")
 	slices.Sort(f.Machines)
 	if fi, err := os.Stat(filepath.Join(root, ".jj")); err == nil && fi.IsDir() {
 		f.VCS = "jj"

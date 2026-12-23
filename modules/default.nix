@@ -12,5 +12,6 @@
     ./wifi.nix
     ./desktop.nix
     ./apps.nix
+    ./machine-tools.nix
   ];
 }
