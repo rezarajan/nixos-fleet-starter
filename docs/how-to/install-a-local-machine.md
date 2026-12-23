@@ -3,6 +3,8 @@
 *How-to: a NixOS machine set up the fleet's way (its people, Wi-Fi, desktop and disks), then
 handed over for good: a machine you give away, a one-off build, a test box.*
 
+How it works, with each step drawn out: [how machines are kept](../explanation/how-machines-are-kept.md).
+
 A local machine is installed by `fleet install` (or from a `fleet image` stick) with its own
 `/etc/nixos`, then never deployed again: `fleet deploy` refuses it. From then on it is a
 plain NixOS machine whose owner runs `sudo nixos-rebuild switch`.

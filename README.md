@@ -91,7 +91,8 @@ A machine's `/etc/nixos` holds its own files and the fleet's part of it (`flake.
 `flake.lock`, `fleet/`), never the fleet repo or other machines. It builds exactly the system
 the repo builds for it. Guides: [a sealed fleet](docs/how-to/run-a-sealed-fleet.md),
 [open machines](docs/how-to/keep-open-machines.md),
-[local machines](docs/how-to/install-a-local-machine.md).
+[local machines](docs/how-to/install-a-local-machine.md); how it works, step by step:
+[how machines are kept](docs/explanation/how-machines-are-kept.md).
 
 Everything secret is encrypted with [sops](https://github.com/getsops/sops). Its config is
 built by Nix and handed to sops through `SOPS_CONFIG`, so there is no `.sops.yaml` to keep.
@@ -218,36 +219,36 @@ sequenceDiagram
     autonumber
     actor You as You (fleet)
     participant Net as Tailnet / Tailcat
-    participant Box as The machine
+    participant PC as The machine
     participant Inst as Fleet installer (in RAM)
 
     Note over You: fleet install derives the host's keys from the fleet seed.<br/>They live in a RAM folder for this one command.
     alt Bare metal
-        You->>Box: fleet image writes a USB stick, someone boots the machine from it
-        Box->>Net: comes up as the host name and on its derived Tailcat address
+        You->>PC: fleet image writes a USB stick, someone boots the machine from it
+        PC->>Net: comes up as the host name and on its derived Tailcat address
     else Machine already reachable
-        You->>Box: --via route, or its tailnet name, or its derived Tailcat address
+        You->>PC: --via route, or its tailnet name, or its derived Tailcat address
     end
     You->>Net: connect (tailnet name first, then Tailcat address)
     alt Booted from the stick
-        Note over Box,Inst: already the fleet installer, no switch needed
+        Note over PC,Inst: already the fleet installer, no switch needed
     else Any other system
-        You->>Box: carry identity over: Tailscale state, identity key, Tailcat key
-        You->>Box: switch to the fleet installer with kexec
-        Box--xNet: old system gone
+        You->>PC: carry identity over: Tailscale state, identity key, Tailcat key
+        You->>PC: switch to the fleet installer with kexec
+        PC--xNet: old system gone
         Inst->>Net: back as the SAME tailnet device and the SAME Tailcat address
     end
     You->>Inst: record hardware (hosts/host/facter.json) and install facts (install.json)
     You->>Inst: build, then partition (disko) and install (nixos-anywhere)
     You->>Inst: hand over Tailscale state and the Tailcat key to the new disk
     Inst->>Inst: reboot
-    Box->>Net: new system, same tailnet device, same Tailcat address
-    You->>Box: verify each access path on its own
+    PC->>Net: new system, same tailnet device, same Tailcat address
+    You->>PC: verify each access path on its own
     alt all verified
-        You->>Box: remove the provisioning Tailcat key
+        You->>PC: remove the provisioning Tailcat key
         You->>You: delete the RAM folder
     else something failed
-        Note over You,Box: Tailcat stays up so you can fix it
+        Note over You,PC: Tailcat stays up so you can fix it
     end
 ```
 
@@ -280,7 +281,7 @@ sealed, with a `configuration.nix` each (a `default.nix` is imported by it). Set
 | **Tutorial**: learn by doing | [Your first fleet: one VM, installed over Tailscale](docs/tutorials/your-first-fleet.md) |
 | **How-to guides**: get a task done | [Add a machine](docs/how-to/add-a-machine.md) · [Run a sealed fleet](docs/how-to/run-a-sealed-fleet.md) · [Keep open machines](docs/how-to/keep-open-machines.md) · [Install a local machine](docs/how-to/install-a-local-machine.md) · [Install a machine remotely](docs/how-to/install-a-machine.md) · [Install bare metal with a USB stick](docs/how-to/install-bare-metal-with-a-usb-stick.md) · [Adopt an existing NixOS install](docs/how-to/adopt-a-machine.md) · [Reach a machine not on your tailnet](docs/how-to/reach-a-machine-not-on-your-tailnet.md) · [Recover when provisioning stops](docs/how-to/recover-from-a-failed-run.md) · [Day to day](docs/how-to/day-to-day.md) |
 | **Reference**: look something up | [The `fleet` command](docs/reference/fleet-cli.md) · [Guided `fleet`](docs/reference/fleet-guided.md) · [Access settings](docs/reference/access.md) · [Your fleet repo and its settings](docs/reference/fleet-repo.md) |
-| **Explanation**: understand why | [How remote provisioning keeps its connection](docs/explanation/remote-provisioning.md) · [Security model](docs/explanation/security.md) |
+| **Explanation**: understand why | [How machines are kept: sealed, open and local](docs/explanation/how-machines-are-kept.md) · [How remote provisioning keeps its connection](docs/explanation/remote-provisioning.md) · [Security model](docs/explanation/security.md) |
 
 ## Things to know
 

@@ -3,6 +3,8 @@
 *How-to: machines that behave alike and get the fleet's updates, while each one's owner
 changes it like any NixOS machine: personal laptops, development machines, a family's PCs.*
 
+How it works, with each step drawn out: [how machines are kept](../explanation/how-machines-are-kept.md).
+
 An open machine (`"sealed": false`, the default) gets its own `/etc/nixos` when it is
 installed. Its owner changes `configuration.nix` there and runs `sudo nixos-rebuild switch`,
 with no repo and no git. `fleet deploy` sends only the fleet's part (people, Wi-Fi, access,

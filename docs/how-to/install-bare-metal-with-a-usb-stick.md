@@ -49,6 +49,37 @@ from it, it comes up as `<host>` on your tailnet and on its own Tailcat address,
 7. When it reboots into the new system, remove the stick. If the machine boots the stick
    again, `fleet` warns you: remove it, or put the internal disk first in the boot order.
 
+## Make the stick on another machine
+
+Any machine with Nix can make the stick, a fleet machine included, while it acts for an
+admin: it needs a copy of the fleet repo and your age key, because the stick carries the new
+machine's identity, derived from the fleet seed. Bring the repo's changes back before you
+install: they hold that identity ([the sequence](../explanation/how-machines-are-kept.md#making-a-usb-stick-on-another-machine)).
+
+1. Copy the repo and your age key to it (here, a machine reached as `admin@other`):
+   ```bash
+   scp -rq ~/my-fleet admin@other:my-fleet
+   scp -q "$SOPS_AGE_KEY_FILE" admin@other:.age-key && ssh admin@other chmod 600 .age-key
+   ```
+2. On it, add the machine if it is new, and make the image:
+   ```bash
+   cd ~/my-fleet && export SOPS_AGE_KEY_FILE=~/.age-key
+   nix run . -- add host=front-desk kind=open encrypt=yes --yes   # or: nix run . -- add
+   nix run . -- image front-desk --out ~/front-desk.img
+   git add -A && git commit -qm "front-desk, image made"
+   ```
+3. Back on your laptop: take the changes and the image, then remove the key and the image
+   from the other machine:
+   ```bash
+   cd ~/my-fleet && git pull -q admin@other:my-fleet main
+   scp -q admin@other:front-desk.img .
+   ssh admin@other 'shred -u .age-key front-desk.img'
+   ```
+4. Go on with step 2 above (write it to the stick).
+
+Your age key decrypts every secret, the fleet seed included: if you would rather it never
+left your laptop, make the image there.
+
 ## Machines on Wi-Fi only
 
 The stick joins Wi-Fi by itself: nobody types a password at the machine. Before step 1:

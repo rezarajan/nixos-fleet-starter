@@ -75,26 +75,26 @@ sequenceDiagram
     autonumber
     actor You as You (fleet on your laptop)
     participant Net as Tailnet / Tailcat
-    participant Box as The machine
+    participant PC as The machine
     participant Inst as Fleet installer (in RAM)
 
     Note over You: fleet install front-desk<br/>Sync: seed, identity.json, re-encrypt.<br/>Derive the host's keys into a RAM folder.
     alt Bare metal
-        You->>Box: fleet image writes a USB stick, someone boots the machine from it
-        Note over Box,Inst: the stick is already the fleet installer
-        Box->>Net: join the tailnet as front-desk and serve its derived Tailcat address
+        You->>PC: fleet image writes a USB stick, someone boots the machine from it
+        Note over PC,Inst: the stick is already the fleet installer
+        PC->>Net: join the tailnet as front-desk and serve its derived Tailcat address
     else Machine already reachable
-        Note over You,Box: optional --via route
+        Note over You,PC: optional --via route
     end
     You->>Net: connect, trying --via, then the tailnet name, then the Tailcat address
-    Net->>Box: SSH as root
+    Net->>PC: SSH as root
 
     alt not booted from the stick (no /etc/fleet-installer)
-        You->>Box: carry identity to /root/.fleet-carry:<br/>Tailscale state, identity key, Tailcat key
-        Box->>Net: start Tailcat with the derived key (second way in)
-        You->>Box: upload the fleet installer and switch with kexec
-        Note over Box,Inst: kexec swaps the running kernel without a reboot.<br/>The carry folder rides along inside the installer's initrd.
-        Box--xNet: current system gone (connection drops)
+        You->>PC: carry identity to /root/.fleet-carry:<br/>Tailscale state, identity key, Tailcat key
+        PC->>Net: start Tailcat with the derived key (second way in)
+        You->>PC: upload the fleet installer and switch with kexec
+        Note over PC,Inst: kexec swaps the running kernel without a reboot.<br/>The carry folder rides along inside the installer's initrd.
+        PC--xNet: current system gone (connection drops)
         Inst->>Inst: restore identity from the initrd
         Inst->>Net: rejoin as the SAME tailnet node and serve the SAME Tailcat address
         You->>Net: reconnect: same name, so it just works
@@ -108,22 +108,22 @@ sequenceDiagram
     Inst->>Inst: reboot
     Inst--xNet: installer gone
 
-    Box->>Net: new system: same tailnet node, now named front-desk, same Tailcat address
+    PC->>Net: new system: same tailnet node, now named front-desk, same Tailcat address
     You->>Net: reconnect via front-desk (or Tailcat)
 
     rect rgba(127,127,127,0.12)
-    Note over You,Box: Verification: each access path in access.* is tried on its own
-    You->>Box: Tailscale SSH as the deploy user, sudo works?
-    You->>Box: OpenSSH reachable? (if enabled)
-    You->>Box: in-person only: login screen up?
+    Note over You,PC: Verification: each access path in access.* is tried on its own
+    You->>PC: Tailscale SSH as the deploy user, sudo works?
+    You->>PC: OpenSSH reachable? (if enabled)
+    You->>PC: in-person only: login screen up?
     end
 
     alt every enabled path works
-        You->>Box: stop the provisioning Tailcat and delete its key
+        You->>PC: stop the provisioning Tailcat and delete its key
         You->>You: delete the RAM folder
-        Note over Box: End state: exactly what access.* says
+        Note over PC: End state: exactly what access.* says
     else a path fails
-        Note over You,Box: Tailcat stays up so you can get in and fix it (fleet connect front-desk)
+        Note over You,PC: Tailcat stays up so you can get in and fix it (fleet connect front-desk)
     end
 ```
 

@@ -3,6 +3,8 @@
 *How-to: machines that only the fleet changes, so the repo is the whole truth: servers, lab
 and classroom PCs, kiosks. Deployed by you or by CI.*
 
+How it works, with each step drawn out: [how machines are kept](../explanation/how-machines-are-kept.md).
+
 A sealed machine has no `/etc/nixos`. What runs on it is what the repo says, nothing else:
 a change made on the machine by hand lasts only until the next deploy.
 
