@@ -14,7 +14,12 @@ Everything below runs directly, as before.
 | Command | What it does |
 | --- | --- |
 | `fleet install <host>` | Wipes the machine and installs `<host>`, in one command. Needs `disk.manage = true` (the default). Asks you to type the host name first, unless `--yes`. Stages below |
-| `fleet adopt <host>` | Takes over an existing NixOS install and keeps its disks. Needs `disk.manage = false` and `hosts/<host>/facter.json` |
+| `fleet adopt <host>` | Takes over an existing NixOS install and keeps its disks. Needs `disk.manage = false` and the machine's `facter.json` |
+| `fleet deploy [<host>,...]` | Deploys every installed machine the fleet keeps configuring, or those named (commas or spaces). Sealed ones: built here and copied by Colmena, all at once. Open ones, one by one: sends the fleet's part of its `/etc/nixos` (`flake.nix`, `flake.lock`, `fleet/`), builds on the machine with its own `configuration.nix`, and switches only if that built. Refuses local machines, and an open machine whose `/etc/nixos` is a link (a clone of the repo: rebuild there) |
+| `fleet hardware <host>` | Records the machine's hardware again (after you change it): runs `nixos-facter` on it and writes its `facter.json` in the repo, and on an open machine in `/etc/nixos` too. Then commit and deploy |
+| `fleet fetch <host>` | An open or local machine's own files from its `/etc/nixos` (everything but the fleet's part) into its folder in the repo. Review with `git diff`, then commit. A file deleted on the machine stays in the repo |
+| `fleet export <host> --out <dir>` | Writes the machine's `/etc/nixos` into `<dir>`: the fleet's part is replaced, the machine's own files are added only where `<dir>` has none. `install` does this for open and local machines |
+| `fleet migrate` | Moves the machines of `hosts.json` and `hosts/<name>/` into `hosts/managed/<name>/`, sealed as they were; guided, then checked with `nix flake check` |
 | `fleet image <host> --out <file>` | Writes a Limine USB image (UEFI and legacy BIOS) of the fleet installer with the host's identity added. See [USB stick how-to](../how-to/install-bare-metal-with-a-usb-stick.md) |
 | `fleet connect <host>` | Opens a shell on the machine over whichever route answers. Logs in as the deploy user once the machine is installed, as root before that (`--user` to choose) |
 | `fleet address <host>` | Prints the machine's Tailcat address. Computed offline, nothing is announced |
@@ -30,7 +35,7 @@ comes from Nix (`SOPS_CONFIG`).
 
 | Option | Applies to | Meaning |
 | --- | --- | --- |
-| `--via <route>` | `install`, `adopt`, `connect` | A route to try first. Optional |
+| `--via <route>` | `install`, `adopt`, `connect`, `deploy` (open machines), `hardware`, `fetch` | A route to try first. Optional |
 | `--wait <seconds>` | `install`, `adopt` | How long to wait for the machine to answer. Default 1800 |
 | `--yes` | `install`, `adopt` | Skip the "type the host name" prompt |
 | `--out <file>` | `image` | Where to write the USB image |
@@ -41,12 +46,12 @@ comes from Nix (`SOPS_CONFIG`).
 
 | Stage | What happens |
 | --- | --- |
-| Sync | Seed, `hosts/<h>/identity.json`, re-encrypt |
+| Sync | Seed, the machine's `identity.json`, re-encrypt |
 | Connect | Tries `--via`, then the tailnet name `<host>`, then the host's derived Tailcat address |
 | Switch | Uploads the fleet installer and switches to it with *kexec* (loading a new kernel from the running system, with no reboot). Always done, even from a stock NixOS installer. Skipped if `/etc/fleet-installer` exists, that is, the machine booted a fleet image. The machine's Tailscale state, identity key and Tailcat key are carried across |
-| Record | Saves the hardware report (`hosts/<h>/facter.json`) and install facts (`install.json`: `stateVersion`, `bootLoader`) |
+| Record | Saves the hardware report (`facter.json`) and install facts (`install.json`: `stateVersion`, `bootLoader`) in the machine's folder |
 | Build | Builds the system and the disk script locally |
-| Install | `nixos-anywhere --phases disko,install` |
+| Install | `nixos-anywhere --phases disko,install`; an open or local machine also gets its `/etc/nixos` |
 | Hand over | Copies Tailscale state and the provisioning Tailcat key to the new disk, then reboots |
 | Verify | Tries each enabled access path on its own. Warns if the machine booted the installer again |
 | Clean up | Stops the provisioning Tailcat and deletes its key on the machine |
@@ -94,9 +99,16 @@ lets a new machine decrypt its secrets.
 | Path | In git? | What it is |
 | --- | --- | --- |
 | `secrets/fleet.yaml` | yes, encrypted | The fleet seed. Encrypted to the admins only, never to machines |
-| `hosts/<host>/identity.json` | yes | The machine's **public** SSH key and age recipient, and the fleet's public Tailcat client key |
-| `hosts/<host>/facter.json` | yes | Hardware report, recorded by `install` |
-| `hosts/<host>/install.json` | yes | Install facts, recorded by `install` |
+| `hosts/managed/<host>/identity.json` | yes | The machine's **public** SSH key and age recipient, and the fleet's public Tailcat client key |
+| `hosts/managed/<host>/facter.json` | yes | Hardware report, recorded by `install` and `hardware` |
+| `hosts/managed/<host>/install.json` | yes | Install facts, recorded by `install` |
+
+(`hosts/local/<host>/` for a local machine; `hosts/<host>/` in a repo of the first layout.)
+
+On every machine, `sudo fleet-hardware` records its hardware again where it is built from:
+`/etc/nixos/facter.json` on an open or local machine, or the machine's folder in a clone of
+the repo that `/etc/nixos` links to. The previous report is kept in
+`/var/lib/fleet-hardware/facter.json.previous`.
 
 Machine keys, and the fleet's Tailcat client key, are written only to a temporary folder in RAM (`$XDG_RUNTIME_DIR`) and deleted
 when the command ends.

@@ -149,7 +149,7 @@ let
         cat >&2 <<'EOF'
       usage: fleet install   <host> [--via <route>] [--wait <seconds>] [--yes]
              fleet adopt     <host> [--via <route>] [--wait <seconds>] [--yes]
-             fleet deploy    [<host>...]  (all the installed machines the fleet keeps configuring)
+             fleet deploy    [<host>...] [--via <route>]  (all the installed machines the fleet keeps configuring)
              fleet hardware  <host> [--via <route>]   record its hardware again
              fleet fetch     <host> [--via <route>]   copy its own files (/etc/nixos) into the repo
              fleet export    <host> --out <dir>       its /etc/nixos, as install and deploy send it
@@ -185,19 +185,33 @@ let
         sync) shift; exec nix run "$at.sync" -- "$@" ;;
         deploy)
           # Sealed machines all at once (Colmena); the others one by one: each builds itself.
+          # --via ROUTE: how to reach the open machines named (Colmena reaches sealed ones itself).
           shift
           sealed=(${toString remoteHosts}) open=(${toString openHosts})
-          if [ $# -eq 0 ]; then on=("''${sealed[@]}" "''${open[@]}"); else IFS=', ' read -ra on <<<"$*"; fi
+          names=() pass=()
+          while [ $# -gt 0 ]; do
+            case $1 in
+              --via) [ $# -ge 2 ] || usage; pass+=("$1" "$2"); shift 2 ;;
+              --via=*) pass+=("$1"); shift ;;
+              -*) usage ;;
+              *) IFS=', ' read -ra more <<<"$1"; names+=("''${more[@]}"); shift ;;
+            esac
+          done
+          if [ ''${#names[@]} -eq 0 ]; then on=("''${sealed[@]}" "''${open[@]}"); else on=("''${names[@]}"); fi
           [ ''${#on[@]} -gt 0 ] || { echo "fleet: no machine to deploy: none is installed yet (or reachable remotely)" >&2; exit 1; }
           col=() rest=()
           for h in "''${on[@]}"; do
             case " ''${sealed[*]} " in *" $h "*) col+=("$h") ;; *) rest+=("$h") ;; esac
           done
+          if [ ''${#col[@]} -gt 0 ] && [ ''${#pass[@]} -gt 0 ]; then
+            echo "fleet: --via is for open machines; Colmena reaches ''${col[*]} on their own route" >&2
+            exit 1
+          fi
           if [ ''${#col[@]} -gt 0 ]; then
             echo "==> Deploying the sealed machines: ''${col[*]}" >&2
             (cd "$FLEET_FLAKE" && colmena apply --on "$(IFS=,; echo "''${col[*]}")")
           fi
-          for h in "''${rest[@]}"; do nix run "$at.hosts.\"$h\".deploy"; done ;;
+          for h in "''${rest[@]}"; do nix run "$at.hosts.\"$h\".deploy" -- "''${pass[@]}"; done ;;
         export)
           [ $# -ge 2 ] || usage
           host=$2; shift 2

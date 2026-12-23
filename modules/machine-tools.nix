@@ -40,9 +40,11 @@ let
       nixos-facter > "$new"
       jq -e .hardware "$new" >/dev/null || { echo "fleet-hardware: nixos-facter gave no hardware report" >&2; exit 1; }
       if cmp -s "$new" "$to"; then echo "fleet-hardware: unchanged ($to)" >&2; exit 0; fi
-      if [ -f "$to" ]; then cp "$to" "$to.old"; fi
+      # The previous report is kept outside the configuration, so that it is not copied along.
+      prev=/var/lib/fleet-hardware/facter.json.previous kept=""
+      if [ -f "$to" ]; then install -D -m 644 "$to" "$prev" && kept=" (the previous one: $prev)"; fi
       install -m 644 "$new" "$to"
-      echo "fleet-hardware: recorded $to (the previous one, if any: $to.old)" >&2
+      echo "fleet-hardware: recorded $to$kept" >&2
       echo "Next: sudo nixos-rebuild switch" >&2
       case $to in /etc/nixos/hosts/*) echo "then commit it in the fleet repo" >&2 ;; *) ;; esac
     '';

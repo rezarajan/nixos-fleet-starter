@@ -16,22 +16,29 @@ boot loader and every file. **It does not give you a clean machine**; for that, 
 
 ## Steps
 
-1. Give the machine a directory `hosts/<name>/` with a `default.nix` describing the existing
-   install. A directory with a `default.nix` is a machine by itself; it needs no line in
-   `hosts.json`:
-   ```nix
-   # hosts/existing-pc/default.nix
-   {
-     imports = [ ./hardware-configuration.nix ];
-     fleet.disk.manage = false;            # keep its disks (fleet.* : the settings of hosts.json)
-     system.stateVersion = "24.11";        # copy the machine's existing value
-     boot.loader.grub.enable = true;       # copy its boot loader settings
-     boot.loader.grub.device = "/dev/vda";
-   }
-   ```
-   Copy `hardware-configuration.nix`, and the `stateVersion` and boot loader settings, from the
-   machine's `/etc/nixos/`. Save its hardware report as `hosts/existing-pc/facter.json`
-   (run `nixos-facter` on the machine). The fleet uses it automatically.
+1. Add it (`fleet add`, name `existing-pc`: sealed or open), then describe the existing install
+   in its folder, `hosts/managed/existing-pc/`:
+   - `host.json`: keep its disks:
+     ```json
+     { "disk": { "manage": false } }
+     ```
+   - `hardware-configuration.nix`: replace it with the machine's own, from its `/etc/nixos/`
+     (its file systems are in it).
+   - `configuration.nix`: its existing `stateVersion` and boot loader:
+     ```nix
+     { ... }:
+     {
+       imports = [ ./hardware-configuration.nix ];
+       system.stateVersion = "24.11";        # copy the machine's existing value
+       boot.loader.grub.enable = true;       # copy its boot loader settings
+       boot.loader.grub.device = "/dev/vda";
+     }
+     ```
+   - `facter.json`: its hardware report (run `nixos-facter` on the machine). The fleet uses it
+     automatically.
+
+   (In a repo of the first layout, the same goes in `hosts/existing-pc/default.nix`, with
+   `fleet.disk.manage = false;`.)
 2. Adopt it:
    ```bash
    fleet adopt existing-pc --via tailscale:old-name
@@ -39,5 +46,6 @@ boot loader and every file. **It does not give you a clean machine**; for that, 
    `fleet` puts the machine's derived identity key in `/etc/ssh` (an existing key is kept as
    `*.pre-fleet`), copies the system, and activates it with `test`, which doesn't change the
    boot default. It then checks that every access path works, and only then makes the change
-   permanent and removes the provisioning access.
+   permanent and removes the provisioning access. An open machine then gets the fleet's
+   `/etc/nixos`; the one it had is kept as `/etc/nixos.before-fleet`.
 3. If it stops before "making it permanent", **reboot the machine to undo everything.**

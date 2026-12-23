@@ -73,7 +73,10 @@ is, and secrets are typed (or piped) where the step asks for them, as `set-secre
 | `new` | Creates a fleet repo from the template, and starts git or jj in it. Not needed if you made one with `nix flake new` |
 | `init` | Starts git or jj in this fleet repo (Nix needs it). `nix run github:…` does it for you |
 | `setup` | First time, all guided: makes or picks your age and SSH keys, asks the time zone, Tailcat region, people and Wi-Fi, writes `site.json`, and stores the Tailscale key, passwords and Wi-Fi passphrase |
-| `add`, `remove` | Adds a machine to `hosts.json`, or removes it (and what `fleet` recorded about it) |
+| `add`, `remove` | Adds a machine (its folder in `hosts/managed/` or `hosts/local/`, sealed, open or local), or removes it and what `fleet` recorded about it |
+| `deploy` | `fleet deploy`, for the machines you name, or all |
+| `hardware`, `fetch` | `fleet hardware` and `fleet fetch` for one machine |
+| `migrate` | `fleet migrate`, after you confirm, then `nix flake check` |
 | `set` | Changes any setting: fleet-wide, of one machine, person or Wi-Fi network. Pick the target, the setting, then a valid value from a list (`true`/`false`, the boot loaders, time zones, ...), or `add…`/`remove` for lists, or `unset` for the default |
 | `user-add`, `user-remove`, `wifi-add`, `wifi-remove` | People and Wi-Fi networks, with their passwords and passphrases |
 | `secret` | Stores any secret the fleet needs (lists which are missing) |

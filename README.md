@@ -9,7 +9,7 @@ small private repo, and one command does the rest.
 ```bash
 fleet image front-desk --out front-desk.img   # a USB stick for a brand-new PC
 fleet install front-desk                       # from anywhere: wipe, install, verify
-colmena apply                                  # later: update every machine
+fleet deploy                                   # later: update every machine
 ```
 
 This repo holds the machinery (installer, `fleet` command, desktop setup) and a starting point
@@ -26,6 +26,7 @@ machines, keys or secrets itself. You get updates with `nix flake update`, check
 | **Disks** | btrfs, hourly snapshots of `/` and `/home`, optional encryption. Limine boot loader by default (systemd-boot or GRUB selectable); UEFI or legacy BIOS |
 | **Hardware** | Detected per machine: drivers, firmware, GPUs (incl. Nvidia), VM guest tools, 3D in VMs |
 | **People** | Defined once, the same on every machine. Passwords stored encrypted |
+| **Machines** | Sealed (only the fleet changes them), open (each also has its own `/etc/nixos`, `sudo nixos-rebuild switch` works there), or local (installed once, then on their own) |
 
 ---
 
@@ -62,13 +63,35 @@ scripts. See [guided `fleet`](docs/reference/fleet-guided.md).
 You get:
 
 ```
-flake.nix                    imports this repo as `fleet`; never needs editing
-site.json                     your fleet: time zone, admins, how machines are reached, people
-hosts.json                    your machines: one line each
-hosts/                       what `fleet` records about each machine (hardware, install facts)
-secrets/                     encrypted secrets (`set-secret` writes them)
-secrets/common.yaml.example  what the secrets look like, unencrypted
+flake.nix                      imports this repo as `fleet`; never needs editing
+site.json                      your fleet: time zone, admins, how machines are reached, people
+shared/default.nix             optional: NixOS settings for every machine
+hosts/
+  managed/<name>/              a machine the fleet keeps configuring (fleet deploy)
+    host.json                  its settings: "sealed": true or false, disk, access…
+    configuration.nix          its own NixOS configuration, as on any NixOS machine
+    hardware-configuration.nix reads facter.json; add hardware settings here
+    facter.json                its hardware, recorded by fleet (fleet hardware to redo it)
+    install.json, identity.json  recorded by fleet at install: leave them
+  local/<name>/                a machine installed once, then on its own: the same files
+secrets/                       encrypted secrets (`set-secret` writes them)
+secrets/common.yaml.example    what the secrets look like, unencrypted
 ```
+
+A machine's folder is shaped like `/etc/nixos`, and is one on the machine itself unless the
+machine is sealed:
+
+| A machine that is | Is changed by | Has an `/etc/nixos` | For |
+| --- | --- | --- | --- |
+| **sealed** (`"sealed": true`) | the fleet only: this repo, deployed by `fleet deploy` or CI | no | servers, labs, kiosks: the repo is the whole truth |
+| **open** (the default) | the fleet *and* its owner: `fleet deploy` sends the fleet's part, the owner changes `configuration.nix` there | yes: `sudo nixos-rebuild switch` works | personal and development machines |
+| **local** (in `hosts/local/`) | its owner, once it is installed | yes | a one-off install that never hears from the fleet again |
+
+A machine's `/etc/nixos` holds its own files and the fleet's part of it (`flake.nix`,
+`flake.lock`, `fleet/`), never the fleet repo or other machines. It builds exactly the system
+the repo builds for it. Guides: [a sealed fleet](docs/how-to/run-a-sealed-fleet.md),
+[open machines](docs/how-to/keep-open-machines.md),
+[local machines](docs/how-to/install-a-local-machine.md).
 
 Everything secret is encrypted with [sops](https://github.com/getsops/sops). Its config is
 built by Nix and handed to sops through `SOPS_CONFIG`, so there is no `.sops.yaml` to keep.
@@ -106,10 +129,11 @@ set-secret value wifi-office                # once per Wi-Fi network in site.jso
 ### 4. Add a machine
 
 ```bash
-fleet add            # asks the name and whether to encrypt its disk
+fleet add            # asks the name, sealed, open or local, and whether to encrypt its disk
 fleet set            # anything else: pick the machine, the setting, then a valid value
 ```
-It is one entry in `hosts.json` (`"front-desk": {}` means the fleet defaults). A machine's CPU
+It is a folder, `hosts/managed/front-desk/` (or `hosts/local/`): a `host.json` (`{}` means the
+fleet defaults) and the two standard NixOS files to start from. A machine's CPU
 architecture is listed for both x86_64 and aarch64 in `nix flake show` until you set its
 `system`.
 
@@ -134,28 +158,32 @@ fleet install front-desk --via tailscale:its-current-name
 
 `fleet` creates the fleet seed the first time, records the PC's
 hardware, picks its disk, installs, checks that you can still get in, and only then removes
-the temporary access it used. Commit what it recorded in `hosts/` and `secrets/`.
+the temporary access it used. Commit what it recorded in `hosts/` and `secrets/`. An open or
+local machine starts with its own `/etc/nixos`, made from its folder.
 
 ### 6. Day to day
 
 ```bash
-colmena apply                      # deploy changes to every installed machine
+fleet deploy                       # deploy changes to every installed machine
 fleet update                       # update everything, check it, then deploy
 fleet connect front-desk           # a shell on a machine
+fleet hardware front-desk          # after a hardware change: record it again
+fleet fetch front-desk             # an open machine's own changes, into the repo
 ```
 
 ## Two ways to work: Nix, or guided
 
 The guided `fleet` is a front end, not a second system. Every journey runs the commands below,
-on the same files (`site.json`, `hosts.json`, `hosts/`, `secrets/`), so you can switch between
+on the same files (`site.json`, `hosts/`, `shared/`, `secrets/`), so you can switch between
 the two at any time. [`scripts/journeys.txt`](scripts/journeys.txt) shows each journey's commands.
 
 | Task | With Nix | Guided |
 | --- | --- | --- |
-| Change a setting | edit `site.json` or `hosts.json` (or `hosts/<name>/default.nix`, a NixOS module) | `fleet set` |
+| Change a setting | edit `site.json` or `hosts/managed/<name>/host.json` (or its `configuration.nix`) | `fleet set` |
 | Check the fleet | `nix flake check` | (part of `fleet update`) |
 | Update the template | `nix flake update && nix flake check` | `fleet update` |
-| Deploy | `colmena apply`, or `nixos-rebuild switch --flake .#<host> --target-host admin@<host> --sudo` | `fleet deploy` |
+| Deploy | `fleet deploy` (sealed machines: `colmena apply` works too) | `fleet deploy` |
+| Hardware changed | `fleet hardware <host>`, or `sudo fleet-hardware` on an open machine | `fleet hardware` |
 | Build a machine | `nix build .#<host>` | |
 | Secrets | `set-secret value <name>`, `set-secret password <user>` | `fleet secret` |
 | Install, adopt | `fleet install <host>`, `fleet adopt <host>` | `fleet install`, `fleet usb`, `fleet reach`, `fleet adopt` |
@@ -164,11 +192,13 @@ the two at any time. [`scripts/journeys.txt`](scripts/journeys.txt) shows each j
 (nothing is built, so it takes seconds), and every machine's settings: a misspelled setting or
 a wrong value fails it, naming the file. A machine you have added but not installed yet has
 its `fleet` commands, but no system yet: it shows up in `nixosConfigurations`, `packages` and
-`colmena apply` once its hardware is recorded (`hosts/<name>/facter.json`).
+`fleet deploy` once its hardware is recorded (its `facter.json`).
 
-For everything the settings cannot say, pass NixOS modules to every machine in `flake.nix`
-(`fleet.lib.mkFleet { root = ./.; modules = [ ./common.nix ]; }`), or to one machine in
-`hosts/<name>/default.nix`. To choose your own nixpkgs, add a `nixpkgs` input and
+For everything the settings cannot say, write NixOS settings for every machine in
+`shared/default.nix`, or for one machine in its `configuration.nix`. Both reach the machine's
+`/etc/nixos`. (`fleet.lib.mkFleet`'s `modules` argument still works, for the repo's own builds
+only: an open machine's own rebuild would not have them, so prefer `shared/`.) To choose your
+own nixpkgs, add a `nixpkgs` input and
 `inputs.fleet.inputs.nixpkgs.follows = "nixpkgs";`. Until you do, the template picks it
 (a release branch, `nixos-26.11` now).
 
@@ -229,15 +259,26 @@ connection](docs/explanation/remote-provisioning.md).
 > install over OpenSSH, a reinstall over Tailcat alone, a `fleet image` stick installed over
 > Tailcat, the fallback watchdog (break-glass Tailcat started when every path was down, and
 > stopped when one came back), and `fleet adopt` over OpenSSH, including its reboot-to-undo;
-> then `nix flake check`, `colmena build` and `nixos-rebuild --target-host`. Real hardware is
-> still to test.
+> then `nix flake check`, `colmena build` and `nixos-rebuild --target-host`; an open machine
+> installed with its own `/etc/nixos`, rebuilt on itself to the very system the repo builds, a
+> change of its own kept through `fleet deploy`, then `fleet-hardware`, `fleet hardware` and
+> `fleet fetch`, after which the repo, the machine and its running system agree. Real hardware
+> is still to test.
+
+## Repos from before machine folders
+
+A fleet repo with a `hosts.json` (and `hosts/<name>/`) keeps working through
+`nix flake update fleet`: its machines are read as sealed, and build the very same systems.
+`fleet migrate` (or `nix run . -- migrate`) moves them into `hosts/managed/<name>/`, still
+sealed, with a `configuration.nix` each (a `default.nix` is imported by it). Set a machine's
+`sealed` to `false` and deploy it to give it its own `/etc/nixos`.
 
 ## Documentation
 
 | | |
 | --- | --- |
 | **Tutorial**: learn by doing | [Your first fleet: one VM, installed over Tailscale](docs/tutorials/your-first-fleet.md) |
-| **How-to guides**: get a task done | [Add a machine](docs/how-to/add-a-machine.md) · [Install a machine remotely](docs/how-to/install-a-machine.md) · [Install bare metal with a USB stick](docs/how-to/install-bare-metal-with-a-usb-stick.md) · [Adopt an existing NixOS install](docs/how-to/adopt-a-machine.md) · [Reach a machine not on your tailnet](docs/how-to/reach-a-machine-not-on-your-tailnet.md) · [Recover when provisioning stops](docs/how-to/recover-from-a-failed-run.md) · [Day to day](docs/how-to/day-to-day.md) |
+| **How-to guides**: get a task done | [Add a machine](docs/how-to/add-a-machine.md) · [Run a sealed fleet](docs/how-to/run-a-sealed-fleet.md) · [Keep open machines](docs/how-to/keep-open-machines.md) · [Install a local machine](docs/how-to/install-a-local-machine.md) · [Install a machine remotely](docs/how-to/install-a-machine.md) · [Install bare metal with a USB stick](docs/how-to/install-bare-metal-with-a-usb-stick.md) · [Adopt an existing NixOS install](docs/how-to/adopt-a-machine.md) · [Reach a machine not on your tailnet](docs/how-to/reach-a-machine-not-on-your-tailnet.md) · [Recover when provisioning stops](docs/how-to/recover-from-a-failed-run.md) · [Day to day](docs/how-to/day-to-day.md) |
 | **Reference**: look something up | [The `fleet` command](docs/reference/fleet-cli.md) · [Guided `fleet`](docs/reference/fleet-guided.md) · [Access settings](docs/reference/access.md) · [Your fleet repo and its settings](docs/reference/fleet-repo.md) |
 | **Explanation**: understand why | [How remote provisioning keeps its connection](docs/explanation/remote-provisioning.md) · [Security model](docs/explanation/security.md) |
 
@@ -254,13 +295,18 @@ connection](docs/explanation/remote-provisioning.md).
 
 ```
 flake.nix            lib.mkFleet, the fleet-repo template, checks
-lib/mkFleet.nix      lib.mkFleet: a fleet repo's files into systems, a Colmena hive, the installer and the fleet CLI
+lib/mkFleet.nix      lib.mkFleet: a fleet repo's files into systems, a Colmena hive, each machine's /etc/nixos (exports), the installer and the fleet CLI
+lib/machine.nix      one machine's modules, the same in the repo and in its /etc/nixos; lib.mkMachine builds the latter
 lib/set-secret.nix   set-secret, with the fleet's sops config
 lib/tailcat-login.nix  what an SSH session over Tailcat runs: a login, so NixOS's PATH is there
 lib/guide.nix        the guided fleet, and the list of settings it offers (from modules/options.nix)
 lib/tui/             the guided fleet's app (Go: Bubble Tea, Lip Gloss, huh) and its plain mode, with its tests
 modules/options.nix  every setting a fleet repo can hold: the contract that keeps updates safe
+modules/machine-tools.nix  fleet-hardware, on every machine
 tests/fleet/         a fleet repo from the first release; every release must still evaluate it
+tests/migrated/      tests/fleet after fleet migrate
+tests/layout/        a repo with every kind of machine: sealed, open, local, and one from hosts.json
+tests/layout-export/ an open machine's /etc/nixos, exported from tests/layout
 tests/identity/      the keys a fixed seed derives; every release must derive the same
 tests/secrets/       a fleet whose machines need secrets of their own
 tests/settings.sh    every setting, with every value `fleet set` offers for it
@@ -285,8 +331,11 @@ docs/                tutorials, how-to guides, reference, explanation
 | `identity` | The keys derived from a fixed seed are the very ones derived before (`tests/identity/expected`): an update never changes a machine's identity or Tailcat address |
 | `guide` | shellcheck on the scripts, and the app's tests: every shipped journey parses, the workspace keeps answers and deletes secrets, keypresses on a form (a password typo caught, fixed with shift+tab) |
 | `settings` | Every setting `fleet set` offers, with every value it offers, applies and lands in the JSON (over 2,000 values); wrong ones are refused |
-| `journeys` | `new`, `init`, `setup`, `add`, `set`, `user-add`/`-remove`, `wifi-add`/`-remove`, `secret` and `remove`, run as you run them (secrets typed on stdin, encrypted with sops), leave `tests/journeys/expected`; then `fleet set` in a terminal, searched by typing and gone back through |
+| `journeys` | `new`, `init`, `setup`, `add` (sealed, open and local), `set`, `user-add`/`-remove`, `wifi-add`/`-remove`, `secret` and `remove`, run as you run them (secrets typed on stdin, encrypted with sops), leave `tests/journeys/expected`; then `fleet set` in a terminal, searched by typing and gone back through |
 | `journeys-result` | That repo evaluates to a full system |
+| `layout` | `tests/layout`: each kind of machine is read as it says (sealed, open, local, from `hosts.json`), and only the sealed ones are in the Colmena hive |
+| `export` | An open machine's `/etc/nixos` is `tests/layout-export/laptop` file for file, and builds the very system the repo builds for it |
+| `migrate` | `fleet migrate` turns `tests/fleet` into `tests/migrated`, file for file, and its machine builds the same system |
 
 `nix flake check --no-build` only evaluates them, in seconds.
 

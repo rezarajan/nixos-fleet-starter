@@ -27,7 +27,7 @@ identity are carried over to the next system:
 | Identity | What it is | Why it matters |
 | --- | --- | --- |
 | Tailscale state | The machine's membership in your tailnet (its node key) | The installer and the new system come back as the *same tailnet device*, with the same name and IP |
-| Identity key | The machine's SSH host key. Its *age recipient* (the public form sops encrypts to) is in `hosts/<host>/identity.json` | Lets the machine decrypt the fleet's secrets, including the Tailscale auth key: the spare key to rejoin if the state is lost |
+| Identity key | The machine's SSH host key. Its *age recipient* (the public form sops encrypts to) is in the machine's `identity.json` | Lets the machine decrypt the fleet's secrets, including the Tailscale auth key: the spare key to rejoin if the state is lost |
 | Tailcat key | The key behind the machine's Tailcat address | Gives the machine the *same Tailcat address* in every stage: a second, independent way in |
 | Provisioning SSH key | The key `fleet` logs in with through Tailcat | Lets only `fleet` use that second way in |
 
@@ -44,7 +44,7 @@ Same seed, same host name and same generation always give the same key. That has
 - **`fleet` can always compute how to reach a machine**: its tailnet name, then its Tailcat
   address (`fleet address <host>`, worked out offline in an empty network namespace, so
   nothing is announced).
-- **Nothing per machine is stored**, except the *public* identity in `hosts/<host>/identity.json`.
+- **Nothing per machine is stored**, except the *public* identity in each machine's `identity.json`.
 - **The keys exist only in a RAM folder for one command.** `fleet` derives them, uses them,
   and deletes them.
 

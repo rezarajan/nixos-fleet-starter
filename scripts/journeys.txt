@@ -20,7 +20,7 @@
 #     `note: <text>`     shown, nothing runs              `you: <text>`     you do it, then go on
 # $FLEET_WS is the workspace (git ignores it). Steps run the same commands you would type:
 # nix, fleet, colmena, set-secret. `fleet-config` (scripts/fleet-config.sh) changes the
-# settings in site.json and hosts.json: every setting in modules/options.nix.
+# settings in site.json and each machine's host.json: every setting in modules/options.nix.
 
 ### Get started
 

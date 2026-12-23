@@ -272,6 +272,15 @@ in
         ${verify}
         step "Making it permanent"
         fleet-activate "$rt" ${deploy} ${config.system.build.toplevel} switch || keep
+        ${lib.optionalString withEtc ''
+          # Its /etc/nixos becomes the fleet's, so that nixos-rebuild there builds this system;
+          # the one it had is kept beside it.
+          step "Writing ${name}'s /etc/nixos"
+          tar -C ${export} -c . | fleet-on "$rt" ${deploy} 'set -e
+            if [ -e /etc/nixos ]; then rm -rf /etc/nixos.before-fleet; mv /etc/nixos /etc/nixos.before-fleet; fi
+            mkdir -p /etc/nixos && tar -C /etc/nixos -x --no-same-owner && chmod -R u+w /etc/nixos'
+          echo "    ✓ its own configuration: /etc/nixos (the one it had: /etc/nixos.before-fleet)" >&2
+        ''}
         ${clean}
         step "${name} adopted and reachable as configured"
       '';

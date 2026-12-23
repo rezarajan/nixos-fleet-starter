@@ -3,7 +3,7 @@
 *Reference: every option that decides how a machine is reached once it is set up.*
 
 Set fleet-wide defaults in `site.json` under `access`. Override any of them for one machine in
-its entry in `hosts.json` (`"access": { "ssh": { "enable": true } }`), or with `fleet set`.
+its `host.json` (`"access": { "ssh": { "enable": true } }`), or with `fleet set`.
 
 ## Options
 

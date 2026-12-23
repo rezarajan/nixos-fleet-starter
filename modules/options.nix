@@ -1,5 +1,6 @@
 # Every setting a fleet repo's data may hold: `fleet.*`. site.json sets them for every machine
-# (as defaults), and a machine's entry in hosts.json for that machine. This file is the
+# (as defaults), and a machine's host.json (hosts/managed/<name>/ or hosts/local/<name>/; in the
+# first layout, its entry in hosts.json) for that machine. This file is the
 # contract with every fleet repo ever made, so a repo keeps working across `nix flake update`:
 #
 #   - a new setting gets a default here, so a repo without it means what it meant before

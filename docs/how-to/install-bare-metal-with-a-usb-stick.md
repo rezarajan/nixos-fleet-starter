@@ -11,7 +11,7 @@ from it, it comes up as `<host>` on your tailnet and on its own Tailcat address,
 
 ## Before you start
 
-- The machine is in `hosts.json` ([How to add a machine](add-a-machine.md)).
+- The machine is in the fleet: `fleet add` ([How to add a machine](add-a-machine.md)).
 - `SOPS_AGE_KEY_FILE` points at your age key, `secrets.admins` and `access.tailcat.region` are set in
   `site.json`, and `tailscale-auth-key` is stored
   ([tutorial](../tutorials/your-first-fleet.md)).
@@ -63,12 +63,12 @@ The installer on the stick decrypts the passphrase with the machine's identity, 
 network, then joins your tailnet. The installed system joins the same networks at every boot
 (NetworkManager system profiles, before anyone logs in), so it stays reachable after the
 reboot and from then on. A machine can join other networks, or none, with its own `wifi` in
-`hosts.json` ([reference](../reference/fleet-repo.md#settings)).
+its `host.json` ([reference](../reference/fleet-repo.md#settings)).
 
 Changed a network or its passphrase? Make a new stick (`fleet image`) for machines not yet
-installed; installed machines get it with `colmena apply`. Each machine knows only the
+installed; installed machines get it with `fleet deploy`. Each machine knows only the
 passphrase it was last given, so when the router's passphrase changes, any machine that
-has not got the new one (`set-secret`, then `colmena apply`) loses its connection until
+has not got the new one (`set-secret`, then `fleet deploy`) loses its connection until
 someone plugs in a cable. Deploy the new passphrase, then change the router straight after.
 
 Not covered: 802.1X (enterprise) Wi-Fi, and captive portals. For those, plug the machine into

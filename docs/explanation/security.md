@@ -19,8 +19,12 @@
   the seed can derive all of them, so guard your admin age key. Bring your own: a plain age
   key, or one held by a YubiKey, Ledger or other device through its age plugin
   (`secrets.agePlugins`), so the key never leaves the device.
+- **A machine's `/etc/nixos` holds only its own.** An open or local machine gets its own
+  folder and the fleet's part of its configuration: the fleet-wide settings, and the
+  encrypted secrets file, the same one every machine's system already carries. Never the
+  fleet repo, another machine's folder, or the fleet seed.
 - **Nothing per machine is stored.** Only each machine's *public* identity is recorded, in
-  `hosts/<host>/identity.json`. Keys are derived into a RAM folder for one command and
+  its `identity.json`. Keys are derived into a RAM folder for one command and
   deleted when it ends. Nothing secret is written to disk on your laptop.
 - **Nothing secret is ever in a Nix store path.** The USB image is built without keys, and
   `fleet image` adds the host's identity to the file afterwards. Store paths are readable by

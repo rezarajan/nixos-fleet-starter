@@ -59,11 +59,13 @@ set-secret password user
 
 ## 4. Add the VM
 
-`fleet add`, name it `vm-01`, and answer `no` to disk encryption (VMs have nobody to type a
-passphrase). It is one entry in `hosts.json`:
+`fleet add`, name it `vm-01`, choose `open`, and answer `no` to disk encryption (VMs have
+nobody to type a passphrase). It is a folder, `hosts/managed/vm-01/`, whose `host.json` is:
 ```json
-{ "vm-01": { "disk": { "encrypt": false } } }
+{ "disk": { "encrypt": false } }
 ```
+next to its `configuration.nix` and `hardware-configuration.nix`, the same two files the VM
+will have in its `/etc/nixos`.
 That is all. `fleet install` records the hardware report and picks the disk (the largest
 internal one) for you.
 
@@ -102,5 +104,5 @@ leftovers. Open the VM's display to see the KDE login screen.
 - Add real machines: [How to add a machine](../how-to/add-a-machine.md). For a physical PC
   with no existing system, see
   [Install bare metal with a USB stick](../how-to/install-bare-metal-with-a-usb-stick.md).
-- Change what is installed, then `colmena apply`: [Day to day](../how-to/day-to-day.md)
+- Change what is installed, then `fleet deploy`: [Day to day](../how-to/day-to-day.md)
 - Understand the access options: [Access settings](../reference/access.md)

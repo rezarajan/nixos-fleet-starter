@@ -11,7 +11,7 @@ first connection. If the machine has no system yet, or you cannot reach it, use
 
 ## Before you start
 
-- The machine is in `hosts.json` ([How to add a machine](add-a-machine.md)).
+- The machine is in the fleet: `fleet add` ([How to add a machine](add-a-machine.md)).
 - You can reach it in one of these ways:
   - It is on your tailnet already (any Linux with Tailscale SSH, or a stock NixOS installer).
   - You can SSH to it: `--via ssh:root@192.0.2.10`.

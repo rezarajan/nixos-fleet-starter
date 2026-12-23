@@ -5,53 +5,111 @@
 ## Layout
 
 ```
-flake.nix            inputs.fleet = the template; outputs = fleet.lib.mkFleet { root = ./.; }
-site.json            fleet-wide settings: every machine's defaults, people, Wi-Fi, admins
-hosts.json           the machines: name -> its own settings
-hosts/<name>/        what fleet records about a machine (and an optional default.nix)
-  facter.json        its hardware report (nixos-facter), recorded by fleet install
-  install.json       facts fixed at install time: stateVersion, bootLoader
-  identity.json      its public identity (SSH key, age recipient, fleet Tailcat client), recorded by fleet
-secrets/fleet.yaml   the fleet seed (random, made once), encrypted to the admins only
-secrets/common.yaml  encrypted with sops: Tailscale auth key, password hashes, Wi-Fi passphrases, fallback keys
+flake.nix              inputs.fleet = the template; outputs = fleet.lib.mkFleet { root = ./.; }
+site.json              fleet-wide settings: every machine's defaults, people, Wi-Fi, admins
+shared/default.nix     optional: a NixOS module for every machine (it may import more files in shared/)
+hosts/managed/<name>/  a machine the fleet keeps configuring: sealed or open
+hosts/local/<name>/    a machine installed once, then on its own
+  host.json            its own settings, over site.json's ("sealed": true or false)
+  configuration.nix    its NixOS module, as in any /etc/nixos (imports what it needs)
+  hardware-configuration.nix  reads facter.json; hardware settings of its own
+  facter.json          its hardware report (nixos-facter), recorded by fleet install or fleet hardware
+  install.json         facts fixed at install time: stateVersion, bootLoader
+  identity.json        its public identity (SSH key, age recipient, fleet Tailcat client), recorded by fleet
+  …                    any other file of its own, imported by configuration.nix
+secrets/fleet.yaml     the fleet seed (random, made once), encrypted to the admins only
+secrets/common.yaml    encrypted with sops: Tailscale auth key, password hashes, Wi-Fi passphrases, fallback keys
 ```
+
+A machine's name is its folder's name, and its host name. `managed` and `local` cannot be
+machine names.
+
+### Sealed, open and local
+
+| | `hosts/managed/`, `"sealed": true` | `hosts/managed/`, `"sealed": false` (default) | `hosts/local/` |
+| --- | --- | --- | --- |
+| `fleet deploy` | built here, copied by Colmena | sends the fleet's part, builds on the machine | refused |
+| `/etc/nixos` on it | none | its own: made at install | its own: made at install |
+| Its own changes | lost at the next deploy | kept: `configuration.nix` and its other files are its own | kept |
+| Back into the repo | | `fleet fetch` | |
+
+### A machine's `/etc/nixos`
+
+`fleet install` makes it from the machine's folder (`fleet export <name> --out <dir>` shows it):
+
+```
+/etc/nixos/
+  configuration.nix, hardware-configuration.nix, facter.json, …   the machine's own files
+  flake.nix      inputs: the fleet template only (as the repo's flake.lock names it);
+                 outputs = fleet.lib.mkMachine { root = ./.; }
+  flake.lock     the repo's flake.lock: the same template, the same nixpkgs
+  fleet/         the fleet's part: machine.json, site.json, host.json, install.json,
+                 identity.json, common.yaml (encrypted), shared/, README
+```
+
+It never holds the fleet repo, another machine, or the fleet seed. `sudo nixos-rebuild switch`
+builds exactly the system the repo builds for the machine (the `export` check holds the
+template to that). `fleet deploy` replaces `flake.nix`, `flake.lock` and `fleet/`, and keeps
+the rest; `fleet fetch` copies the rest back into the repo.
+
+### Repos from before machine folders
+
+A repo with `hosts.json` and `hosts/<name>/` (a machine's entry there, and a directory with a
+`default.nix`, is a machine by itself) is read as before: its machines are sealed unless their
+settings say `"sealed": false`, and an update never changes what they build. It can also hold
+`hosts/managed/` and `hosts/local/` at once; a name in both is an error. `fleet migrate` moves
+each machine to `hosts/managed/<name>/` with `"sealed": true`, its files with it, and a
+`configuration.nix` that imports its `default.nix` if it had one. An unsealed machine of the
+old layout cannot be deployed until it is migrated: it has no `configuration.nix` to send.
 
 Nothing secret per machine is stored. Each machine's identity key, Tailcat key (and so its
 address) and provisioning SSH key are derived from the seed, the host name and a generation
 number. See [Security model](../explanation/security.md#secrets).
+
+## `lib.mkMachine`
+
+```nix
+fleet.lib.mkMachine { root = ./.; }   # in a machine's /etc/nixos/flake.nix
+```
+
+Reads `root/fleet/` (written by `fleet export`) and the machine's own files, and returns
+`nixosConfigurations.<name>` with the same modules, in the same order, as mkFleet gives it.
 
 ## `lib.mkFleet`
 
 ```nix
 fleet.lib.mkFleet {
   root = ./.;                  # the repo; mkFleet knows the file names
-  modules = [ ];               # optional: extra NixOS modules for every machine
+  modules = [ ];               # optional: NixOS modules for every machine, in this repo's builds
+                               # only (not in an open machine's /etc/nixos: use shared/)
   systems = [ "x86_64-linux" "aarch64-linux" ];  # optional: what `nix flake show` lists
 }
 ```
 
-The machines are the names in `hosts.json`, plus any directory in `hosts/` with a
-`default.nix` (a NixOS module, for what the settings cannot say). It returns:
+The machines are the folders in `hosts/managed/` and `hosts/local/` (with a `host.json`), plus,
+in the first layout, the names in `hosts.json` and any directory `hosts/<name>/` with a
+`default.nix`. It returns:
 
 | Output | What it is |
 | --- | --- |
-| `nixosConfigurations`, `colmenaHive` | Every installed machine (its hardware is recorded in `hosts/<name>/facter.json`), for `nixos-rebuild` and `colmena` |
+| `nixosConfigurations` | Every installed machine (its hardware is recorded in its `facter.json`), for `nixos-rebuild` |
+| `colmenaHive` | The installed sealed machines, for `colmena` (`fleet deploy` takes the open ones itself) |
 | `packages.<system>.<machine>` | An installed machine's system (`toplevel`), for its own architecture: `system` if it sets one, else its hardware report's. `nix flake show` only evaluates it: nothing is built or fetched |
 | `checks.<system>` | `nix flake check`: `host-<machine>` evaluates each installed machine to its full system (nothing is built); `settings` evaluates every machine's settings, installed or not |
 | `packages.<system>.installer` | The fleet's kexec installer (x86_64 only) |
 | `packages.<system>.installerBoot`, `installerImage` | The installer as a Limine USB image, without any machine's identity. `fleet image` adds that |
 | `packages.<system>.fleet`, `set-secret` | The CLI and the secrets helper |
 | `apps.<system>.fleet`, `devShells.<system>.default` | `nix run .#fleet`, and the dev shell |
-| `legacyPackages.<system>.fleet` | Each machine's `fleet` programs (`hosts.<machine>.install`, ...), `sopsConfig`, sops's config, read again by `fleet sync` (tools get it as `SOPS_CONFIG`), and `secrets`, the secrets the machines need |
+| `legacyPackages.<system>.fleet` | Each machine's `fleet` programs (`hosts.<machine>.install`, ...), `exports.<machine>` (an open or local machine's `/etc/nixos`), `facts` (what Nix makes of each machine: kind, sealed, installed, …), `sopsConfig`, sops's config, read again by `fleet sync` (tools get it as `SOPS_CONFIG`), and `secrets`, the secrets the machines need |
 
 A machine you added but have not installed has its `fleet` programs, but no system yet: it
-needs its hardware report first. So `nix flake check` and `colmena apply` work while it waits.
+needs its hardware report first. So `nix flake check` and `fleet deploy` work while it waits.
 
 ## Settings
 
 Every setting is declared in [`modules/options.nix`](../../modules/options.nix), with its
-type and default. `site.json` sets them for every machine; a machine's entry in `hosts.json`
-overrides any of them for that machine (in a `hosts/<name>/default.nix`, they are `fleet.*`).
+type and default. `site.json` sets them for every machine; a machine's `host.json` overrides
+any of them for that machine (in its `configuration.nix`, they are `fleet.*`).
 `fleet set` lists them all with their valid values, and changes them; you can also edit the
 files by hand. A misspelled setting or a wrong value stops the build, naming it.
 
@@ -60,6 +118,7 @@ files by hand. A misspelled setting or a wrong value stops the build, naming it.
 | `timeZone` | none | IANA zone, e.g. `"America/Toronto"`. The build refuses `"CHANGE_ME"` |
 | `locale` | `"en_US.UTF-8"` | Language and formats |
 | `keyboardLayout` | `"us"` | Keyboard layout |
+| `sealed` | `false` | A machine in `hosts/managed/`: only the fleet changes it, and it has no `/etc/nixos`. `false`: the fleet sends its part to `/etc/nixos`, and the owner changes the rest there. Not for `hosts/local/`; a machine of `hosts.json` is sealed unless it says otherwise |
 | `deployUser` | `"admin"` | The admin account `fleet` and Colmena log in as. Must have `sshKeys` |
 | `secrets.admins` | `[]` | Age recipients (`age1...`) who may decrypt everything, the fleet seed included: `age-keygen -y "$SOPS_AGE_KEY_FILE"`. Fleet-wide only |
 | `secrets.agePlugins` | `[]` | Age plugins your key needs, by name: `"yubikey"`, `"tpm"`, … (nixpkgs' `age-plugin-<name>`), wherever sops runs. Fleet-wide only |
@@ -78,7 +137,7 @@ files by hand. A misspelled setting or a wrong value stops the build, naming it.
 
 The fleet installer (`fleet install`, `fleet image`) is x86_64 only; an aarch64 machine joins
 with `fleet adopt`. An adopted machine sets `system.stateVersion` (its existing value) in its
-`hosts/<name>/default.nix`; an installed one gets it from `install.json`.
+`configuration.nix`; an installed one gets it from `install.json`.
 
 ### Users
 
@@ -100,13 +159,14 @@ An update is two commands, and changes only `flake.lock`:
 ```bash
 nix flake update        # or: nix flake update fleet (the template, with its nixpkgs)
 nix flake check         # every installed machine evaluates; every setting is valid
-colmena apply           # when you are happy with it
+fleet deploy            # when you are happy with it
 ```
 
 `fleet update` runs the same three. Nothing in the repo has to change, because the template
 keeps one contract with every repo made from it:
 
-- **`flake.nix` never changes.** mkFleet decides the file names.
+- **`flake.nix` never changes.** mkFleet decides the file names, and still reads every layout
+  it ever read (`hosts.json` too).
 - **A new setting has a default** in `modules/options.nix`, so a repo without it means what it
   meant before.
 - **A setting is never renamed or removed without notice.** The template keeps the old name
@@ -120,7 +180,7 @@ keeps one contract with every repo made from it:
 The template's `checks` hold it to that: `tests/fleet/` is a fleet repo from the first
 release, and every release must evaluate it unchanged, and pass its own `nix flake check`;
 `tests/identity/` holds the keys a fixed seed derives. What you write in Nix
-(`hosts/<name>/default.nix`, `modules`) is yours: NixOS's own renames reach it on a new NixOS
+(`configuration.nix`, `shared/`, `modules`) is yours: NixOS's own renames reach it on a new NixOS
 release, and `nix flake check` names them.
 
 ## Secrets (`secrets/common.yaml`)
