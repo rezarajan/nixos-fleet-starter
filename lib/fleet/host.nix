@@ -229,10 +229,11 @@ in
         mkdir -p "$rt/extra/etc" && cp -r --no-preserve=mode ${export} "$rt/extra/etc/nixos"
       ''}
       step "Installing ${name} on ${config.disko.devices.disk.main.device} (${config.fleet.boot.loader})"
+      # The disk passphrase, for an encrypted disk (an array: none at all otherwise).
+      keys=(${lib.optionalString config.fleet.disk.encrypt ''--disk-encryption-keys /tmp/luks-passphrase "$rt/disk-passphrase"''})
       PATH="$rt/conn/bin:$PATH" nixos-anywhere --phases disko,install \
         --store-paths ${config.system.build.diskoScript} ${config.system.build.toplevel} \
-        ${lib.optionalString config.fleet.disk.encrypt ''--disk-encryption-keys /tmp/luks-passphrase "$rt/disk-passphrase" \''}
-        --extra-files "$rt/extra" -i "$rt/id/provision_key" --target-host root@fleet-target
+        "''${keys[@]}" --extra-files "$rt/extra" -i "$rt/id/provision_key" --target-host root@fleet-target
       step "Handing over and rebooting"
       fleet-handover "$rt" ${bool access.tailscale.enable} ${bool tc.provisioning}
       fleet-wait "$rt" ${deploy} gone 120 || true
