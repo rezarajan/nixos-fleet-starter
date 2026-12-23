@@ -243,3 +243,61 @@ func TestFormSecrets(t *testing.T) {
 		t.Errorf("results %v %v", plain, sec)
 	}
 }
+
+// A long review (setup) fits the terminal and scrolls to its last step; for a journey that
+// erases a disk, what to type stays in view, and letters typed there do not scroll.
+func TestReviewScrolls(t *testing.T) {
+	path := os.Getenv("FLEET_GUIDE_JOURNEYS")
+	if path == "" {
+		path = "../../scripts/journeys.txt"
+	}
+	js, err := parseJourneys(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	a := newApp(&Workspace{Root: dir, Dir: dir}, js)
+	a.w, a.h = 100, 24
+	key := func(k string) tea.KeyPressMsg {
+		switch k {
+		case "end":
+			return tea.KeyPressMsg{Code: tea.KeyEnd}
+		case "home":
+			return tea.KeyPressMsg{Code: tea.KeyHome}
+		}
+		return tea.KeyPressMsg{Code: rune(k[0]), Text: k}
+	}
+	open := func(name string) {
+		a.j, a.ans = a.journey(name), map[string]string{"host": "pc"}
+		a.screen, a.review = reviewScreen, newReview(a)
+	}
+
+	open("setup")
+	v := a.review.View()
+	last := expand(a.j.Steps[len(a.j.Steps)-1].Title, a.ans)
+	if h := strings.Count(v, "\n") + 1; h > a.h {
+		t.Fatalf("setup's review is %d lines in a %d-line terminal:\n%s", h, a.h, v)
+	}
+	if strings.Contains(v, last) || !strings.Contains(v, "more below") {
+		t.Fatalf("setup's review should scroll, its last step below:\n%s", v)
+	}
+	a.review.Update(key("end"))
+	if v = a.review.View(); !strings.Contains(v, last) || !strings.Contains(v, "more above") {
+		t.Fatalf("end does not show the last step:\n%s", v)
+	}
+	a.review.Update(key("home"))
+	if v = a.review.View(); !strings.Contains(v, "Your answers") {
+		t.Fatalf("home does not go back to the top:\n%s", v)
+	}
+
+	a.h = 20
+	open("install")
+	a.review.Update(key("j"))
+	v = a.review.View()
+	if h := strings.Count(v, "\n") + 1; h > a.h || !strings.Contains(v, "name to run") {
+		t.Fatalf("install's review: %d lines, or no place to type the name:\n%s", h, v)
+	}
+	if a.review.top != 0 || a.review.confirm.Value() != "j" {
+		t.Errorf("j typed into the name scrolled (top %d) or was lost (%q)", a.review.top, a.review.confirm.Value())
+	}
+}
