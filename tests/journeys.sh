@@ -33,6 +33,10 @@ refused add host=pc kind=open encrypt=no
 [ -f hosts/managed/office-1/configuration.nix ] && [ -f hosts/local/kiosk/hardware-configuration.nix ] ||
   fail "add did not make the machines' folders"
 run set "target=machine pc" "setting=access.ssh.enable" "value=set true"
+# The image holds the machine's keys: never written inside the repo, where git would take it.
+refused image host=pc "out=$PWD/pc.img"
+refused image host=pc "out=$PWD/hosts/pc.img"
+[ ! -e pc.img ] && [ ! -e hosts/pc.img ] || fail "image wrote into the fleet repo"
 run set target=fleet-wide setting=keyboardLayout "value=set de"
 run set "target=user admin" setting=sshKeys "value=add ssh-ed25519 AAAAtyped typed"
 run user-add user=bob isadmin=yes haspw=no userkey=none

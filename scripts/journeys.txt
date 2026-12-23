@@ -92,6 +92,14 @@ Boot the PC from the stick (you) | you: Boot the PC from the stick (Secure Boot 
 Install $host | fleet install "$host" --yes
 Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 
+## image | Write a machine's USB installer image to a file, to write to a stick yourself
+! once
+? host | Machine the stick is for | filter fleet-config names machines
+? out | Where to write it: outside the fleet repo, as it holds $host's keys (a line ending in … is typed on) | filter echo "$HOME/$host.img"; echo "$HOME/…"; echo "/…"
+Write the image | o=${out/#\~/$HOME}; case "$(realpath -m "$o")" in "$(pwd -P)"/*) echo "Not in the fleet repo: the image holds $host's keys, and git would take it in. Choose a place outside it" >&2; exit 1 ;; esac; fleet image "$host" --out "$o"
+Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
+What next | note: Written: $out. It holds $host's keys: delete it once the stick is written. Write it: sudo dd if=$out of=/dev/sdX bs=4M conv=fsync status=progress (lsblk shows the stick; dd erases what you name). Boot the PC from it (Secure Boot off), then install $host here. Commit first: the image's identity is recorded in the repo.
+
 ## reach | Reach a machine that is not on your tailnet, then install it
 ! wipe $host
 ? host | Machine to reach | filter fleet-config names machines

@@ -27,14 +27,17 @@ from it, it comes up as `<host>` on your tailnet and on its own Tailcat address,
    the fleet installer, with this host's identity added when the file is written. The
    identity is never in the Nix store.
    ```bash
-   fleet image front-desk --out front-desk.img
+   fleet image front-desk --out ~/front-desk.img
    ```
+   Guided: the `image` journey asks the machine and where to write the file (`usb` does
+   steps 1 to 6 for you, writing the stick through `sudo`). Keep the image outside the fleet
+   repo: it holds the machine's keys, and git would take it in.
 2. Write it to the stick. Check the device name first, because `dd` erases whatever you name:
    ```bash
    lsblk
-   sudo dd if=front-desk.img of=/dev/sdX bs=4M conv=fsync status=progress
+   sudo dd if=~/front-desk.img of=/dev/sdX bs=4M conv=fsync status=progress
    ```
-3. Delete `front-desk.img`. It holds the machine's keys, so keep the stick safe too.
+3. Delete `~/front-desk.img`. It holds the machine's keys, so keep the stick safe too.
 4. At the machine: turn **Secure Boot off**, plug in the stick (and the network cable, if it
    has one), and boot from the stick. Pick it once in the boot menu, or put it **after** the
    internal disk in the boot order. A blank disk is skipped, so the machine falls through to the stick.

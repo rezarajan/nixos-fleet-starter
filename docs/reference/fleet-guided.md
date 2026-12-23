@@ -81,6 +81,7 @@ is, and secrets are typed (or piped) where the step asks for them, as `set-secre
 | `user-add`, `user-remove`, `wifi-add`, `wifi-remove` | People and Wi-Fi networks, with their passwords and passphrases |
 | `secret` | Stores any secret the fleet needs (lists which are missing) |
 | `install`, `usb`, `reach`, `adopt` | Puts it on the hardware. `usb` writes the stick for you (through `sudo`) |
+| `image` | Writes a machine's USB installer image to a file you choose, to write to a stick yourself (or on another computer). Refuses a place inside the fleet repo: the image holds the machine's keys |
 | `deploy`, `connect` | Day to day |
 | `update` | Updates the fleet template (`nix flake update fleet`), runs `nix flake check` (every installed machine evaluates, every setting is valid), then deploys if you said so. Only `flake.lock` changes ([why](fleet-repo.md#updates-never-break-the-repo)) |
 
