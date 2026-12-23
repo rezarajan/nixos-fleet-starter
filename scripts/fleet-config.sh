@@ -132,6 +132,39 @@ keychoices() { # for a question: the keys found on this machine, or type one
   echo "none"
 }
 
+# starting_files DIR [IMPORT]: a machine's configuration.nix and hardware-configuration.nix, as
+# on any NixOS machine, where it has none yet. IMPORT: one more file configuration.nix imports.
+starting_files() {
+  local d=$1 extra=${2:-}
+  if [ ! -f "$d/configuration.nix" ]; then
+    {
+      cat <<'EOF'
+# This machine's own NixOS configuration: add to it as on any NixOS machine.
+# The fleet's settings for it (people, Wi-Fi, how it is reached) are kept in the fleet repo.
+{ ... }:
+{
+EOF
+      if [ -n "$extra" ]; then
+        printf '  imports = [\n    ./hardware-configuration.nix\n    %s\n  ];\n' "$extra"
+      else
+        echo '  imports = [ ./hardware-configuration.nix ];'
+      fi
+      echo '}'
+    } >"$d/configuration.nix"
+  fi
+  if [ ! -f "$d/hardware-configuration.nix" ]; then
+    cat >"$d/hardware-configuration.nix" <<'EOF'
+# This machine's hardware: facter.json (from nixos-facter), recorded when it was installed.
+# After a hardware change, record it again: `sudo fleet-hardware` on the machine, or
+# `fleet hardware <name>` in the fleet repo. Add hardware settings of your own here.
+{ lib, ... }:
+{
+  hardware.facter.reportPath = lib.mkIf (builtins.pathExists ./facter.json) ./facter.json;
+}
+EOF
+  fi
+}
+
 drop_secret() { # forget a secret that nothing needs any more
   [ -f secrets/common.yaml ] || return 0
   sops unset secrets/common.yaml "[\"$1\"]" 2>/dev/null || true
@@ -256,23 +289,7 @@ case $cmd in
     mkdir -p "$d"
     jq -n --arg enc "${2:-yes}" --arg kind "$kind" \
       '(if $kind == "sealed" then {sealed: true} else {} end) + (if $enc == "yes" then {} else {disk: {encrypt: false}} end)' >"$d/host.json"
-    cat >"$d/configuration.nix" <<'EOF'
-# This machine's own NixOS configuration: add to it as on any NixOS machine.
-# The fleet's settings for it (people, Wi-Fi, how it is reached) are kept in the fleet repo.
-{ ... }:
-{
-  imports = [ ./hardware-configuration.nix ];
-}
-EOF
-    cat >"$d/hardware-configuration.nix" <<'EOF'
-# This machine's hardware: facter.json (from nixos-facter), recorded when it was installed.
-# After a hardware change, record it again: `sudo fleet-hardware` on the machine, or
-# `fleet hardware <name>` in the fleet repo. Add hardware settings of your own here.
-{ lib, ... }:
-{
-  hardware.facter.reportPath = lib.mkIf (builtins.pathExists ./facter.json) ./facter.json;
-}
-EOF
+    starting_files "$d"
     echo "fleet-config: added $d ($kind)" >&2
     ;;
 
@@ -296,10 +313,7 @@ EOF
         rmdir "hosts/$n"
       fi
       # Its NixOS module keeps its name (default.nix): configuration.nix imports it.
-      if [ -f "$d/default.nix" ] && [ ! -f "$d/configuration.nix" ]; then
-        printf '%s\n' "# This machine's own NixOS configuration: its default.nix, from before the move." \
-          '{ imports = [ ./default.nix ]; }' >"$d/configuration.nix"
-      fi
+      if [ -f "$d/default.nix" ]; then starting_files "$d" ./default.nix; else starting_files "$d"; fi
       { if legacy "$n"; then jq --arg n "$n" '.[$n]' "$HOSTS"; else echo '{}'; fi; } |
         jq 'if has("sealed") then . else {sealed: true} + . end' >"$d/host.json"
       echo "fleet-config: $n -> $d (sealed, as it was)" >&2

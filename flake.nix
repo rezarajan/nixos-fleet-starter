@@ -225,6 +225,29 @@
                 ];
               };
             pkgs.linkFarm "layout" layout.checks.${system};
+          # `fleet migrate` (fleet-config migrate) moves tests/fleet, a repo of the first layout, to
+          # tests/migrated, file for file, and its machine builds the very same system after.
+          migrate =
+            let
+              migrated = mkFleet {
+                root = ./tests/migrated;
+                modules = [ { sops.validateSopsFiles = false; } ];
+              };
+              drvOf = f: f.nixosConfigurations.pc.config.system.build.toplevel.drvPath;
+            in
+            assert drvOf migrated == drvOf example;
+            pkgs.runCommand "migrate"
+              {
+                nativeBuildInputs = [
+                  guide.fleetConfig
+                  pkgs.diffutils
+                ];
+              }
+              ''
+                cp -r --no-preserve=mode ${./tests/fleet} repo && cd repo
+                fleet-config migrate
+                diff -r . ${./tests/migrated} && touch $out
+              '';
           # A machine's /etc/nixos (fleet export) is tests/layout-export/laptop, file for file, and
           # builds the very system the fleet repo builds for it: `nixos-rebuild switch` on the
           # machine and `fleet deploy` give the same result.
