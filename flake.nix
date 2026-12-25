@@ -550,6 +550,19 @@
                   machine.succeed("test $(grep -c 'UU' /proc/mdstat) = 2") # both mirrors whole
                   machine.wait_for_unit("sshd.service")
                   machine.succeed("systemctl is-active postgresql.service")
+                  # A disk dies (both its partition tables and its /boot are gone) and the power goes:
+                  # the other one boots alone, with everything on it.
+                  machine.succeed("echo kept >/root/kept && sync")
+                  disk = "/dev/" + machine.succeed("lsblk -rno PKNAME $(readlink -f /dev/disk/by-partlabel/disk-a-boot)").split()[0]
+                  size = int(machine.succeed(f"blockdev --getsz {disk}")) // 2048
+                  machine.succeed(f"dd if=/dev/zero of={disk} bs=1M count=1100 conv=fsync")
+                  machine.succeed(f"dd if=/dev/zero of={disk} bs=1M seek={size - 2} conv=fsync || true")
+                  machine.crash()
+                  machine.start()
+                  machine.wait_for_unit("multi-user.target")
+                  machine.succeed("grep -x kept /root/kept")
+                  machine.succeed("test $(grep -cE '\\[(U_|_U)\\]' /proc/mdstat) = 2") # both mirrors, on one disk
+                  machine.succeed("systemctl is-active postgresql.service")
                 '';
               }
             ];
