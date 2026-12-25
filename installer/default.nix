@@ -8,6 +8,7 @@
 #                          as the SAME tailnet node (same name, same IP)
 #   ssh_host_ed25519_key   the machine's identity from the fleet repo: decrypts the fleet
 #   (+ .pub)               auth key, so Tailscale can rejoin if the state is missing or rejected
+#   tailscale-auth-key     the key issued for this machine, or its own (lib/fleet/authkey.nix)
 #   tailcat/               one-time Tailcat key, allow list: the SAME Tailcat address as before
 #
 # The upstream kexec script already carries SSH host keys, authorized_keys and the network
@@ -19,10 +20,13 @@
   pkgs,
   secretsFile,
   kexecRunSrc,
+  usesTailscale,
+  storedAuthKey,
   ...
 }:
 let
   carry = "/var/lib/fleet-carry";
+  authKey = "/run/fleet-tailscale/auth-key";
 in
 {
   # Joins the fleet's Wi-Fi networks, if site.json declares any.
@@ -90,18 +94,42 @@ in
     script = ''${pkgs.nettools}/bin/hostname "$(cat ${carry}/hostname)"'';
   };
 
-  # ── Tailscale: same node if its state was carried, else rejoin with the fleet auth key ──
+  # The static `ip` in the tarball, without the Python its routel script would need. That is in no
+  # binary cache: it would be built each time, and on emulated ARM it does not build.
+  nixpkgs.overlays = [
+    (_: prev: {
+      iproute2 =
+        if prev.stdenv.hostPlatform.isStatic then
+          prev.iproute2.override { python3 = null; }
+        else
+          prev.iproute2;
+    })
+  ];
+
+  # ── Tailscale: same node if its state was carried, else join with its key ──
   sops = {
     defaultSopsFile = secretsFile;
     age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
-    secrets.tailscale-auth-key = { };
+    secrets = lib.mkIf (usesTailscale && storedAuthKey) { tailscale-auth-key = { }; };
   };
-  services.tailscale = {
+  services.tailscale = lib.mkIf usesTailscale {
     enable = true;
-    authKeyFile = config.sops.secrets.tailscale-auth-key.path;
+    authKeyFile = authKey;
     extraUpFlags = [ "--ssh" ];
     extraSetFlags = [ "--ssh" ];
     openFirewall = true;
+  };
+
+  # The machine's key, if one was carried over; else the fleet's, if one is stored.
+  systemd.services.tailscaled-autoconnect = lib.mkIf usesTailscale {
+    preStart = ''
+      install -d -m 700 ${dirOf authKey}
+      take() { if [ -s "$1" ]; then install -m 400 "$1" ${authKey}; exit 0; fi; }
+      take ${carry}/tailscale-auth-key
+      ${lib.optionalString storedAuthKey "take ${config.sops.secrets.tailscale-auth-key.path}"}
+      echo "no Tailscale auth key: this machine stays off the tailnet unless its state was carried over"
+      touch ${authKey}
+    '';
   };
 
   # ── Tailcat: the same one-time address the machine had before kexec ──────────

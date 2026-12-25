@@ -12,6 +12,7 @@
 let
   virt = config.hardware.facter.report.virtualisation or "none";
   isVm = virt != "none";
+  desktop = config.fleet.desktop.enable;
   isQemu = builtins.elem virt [
     "qemu"
     "kvm"
@@ -21,11 +22,23 @@ in
 {
   config = lib.mkMerge [
     # Plasma needs a GL stack even when there is no physical GPU (virtio-gpu, llvmpipe).
-    { hardware.graphics.enable = lib.mkDefault true; }
+    { hardware.graphics.enable = lib.mkIf desktop (lib.mkDefault true); }
 
     (lib.mkIf isVm {
       # Nothing to update in a VM's firmware, and no disk SMART data to watch.
       services.fwupd.enable = false;
+    })
+
+    # A VM without a desktop is watched on its serial console: the one a cloud provider shows.
+    # It comes last, so a disk passphrase is asked for there too.
+    (lib.mkIf (isVm && !desktop) {
+      boot.kernelParams = [
+        "console=tty0"
+        "console=${if pkgs.stdenv.hostPlatform.isAarch64 then "ttyAMA0" else "ttyS0"},115200"
+      ];
+    })
+
+    (lib.mkIf (isVm && desktop) {
 
       # How this VM draws: "virgl" (3D virtual GPU) or "software" (none), in
       # /run/fleet/graphics. Chrome picks its flags from it (apps.nix).
@@ -66,7 +79,7 @@ in
     # QEMU / KVM / libvirt / Proxmox
     (lib.mkIf isQemu {
       services.qemuGuest.enable = true; # clean shutdown, snapshots and IP reporting from the host
-      services.spice-vdagentd.enable = true; # shared clipboard and window auto-resize (SPICE)
+      services.spice-vdagentd.enable = desktop; # shared clipboard and window auto-resize (SPICE)
     })
 
     (lib.mkIf (virt == "vmware") {

@@ -62,14 +62,17 @@ machine has nothing to keep: what the repo says is what runs.
 sequenceDiagram
     autonumber
     actor You as You or CI (fleet repo)
-    participant Col as Colmena
     participant M as Sealed machine
 
-    You->>Col: fleet deploy (the sealed machines, all at once)
-    Col->>Col: build each system from the repo
-    Col->>M: copy the system (only the store paths it lacks)
-    Col->>M: activate it: switch
-    Note over M: a change made on it by hand<br/>is gone after this
+    You->>You: fleet deploy: build each system from the repo
+    You->>M: copy the system (only the store paths it lacks)
+    You->>M: start a countdown to the previous system, then switch
+    alt reached again on a new connection
+        You->>M: stop the countdown
+        Note over M: a change made on it by hand<br/>is gone after this
+    else cut off by the new system
+        M->>M: the countdown ends: back to the previous system
+    end
 ```
 
 ## Deploying an open machine
@@ -94,7 +97,7 @@ sequenceDiagram
         M-->>You: the error, with /etc/nixos and the running system unchanged
     else it builds
         M->>Etc: next/ becomes /etc/nixos
-        M->>M: switch to the new system
+        M->>M: switch to the new system (undone as for a sealed one)
         M-->>You: deployed, and reachable
     end
 ```

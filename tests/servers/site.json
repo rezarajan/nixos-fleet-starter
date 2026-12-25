@@ -1,0 +1,28 @@
+{
+  "timeZone": "UTC",
+  "secrets": {
+    "admins": ["age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"]
+  },
+  "access": {
+    "tailscale": { "enable": false },
+    "ssh": { "enable": true, "lan": true },
+    "tailcat": { "provisioning": false }
+  },
+  "tagged": {
+    "server": {
+      "sealed": true,
+      "desktop": { "enable": false },
+      "disk": { "encrypt": false }
+    },
+    "database": {
+      "disk": { "layout": "custom", "bootMode": "uefi" },
+      "boot": { "loader": "systemd-boot" }
+    }
+  },
+  "users": {
+    "admin": {
+      "admin": true,
+      "sshKeys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderPlaceholderPlaceholderPlace example"]
+    }
+  }
+}

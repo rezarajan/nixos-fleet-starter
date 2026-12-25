@@ -28,6 +28,7 @@ writeShellApplication {
     install -m 644 "$rt/id/ssh_host_ed25519_key.pub" "$ird/ssh/"
     cp "$rt/id/provision_key.pub" "$ird/ssh/authorized_keys"
     echo "$host" > "$ird/fleet-carry/hostname"
+    [ ! -s "$rt/id/tailscale-auth-key" ] || install -m 400 "$rt/id/tailscale-auth-key" "$ird/fleet-carry/"
     if [ -s "$rt/address" ]; then
       cp "$rt/id/tailcat/server.private.json" "$rt/id/tailcat/allow" "$rt/id/tailcat/authorized_keys" "$ird/fleet-carry/tailcat/"
     fi

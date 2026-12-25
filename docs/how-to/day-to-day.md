@@ -7,10 +7,29 @@
 ```bash
 fleet deploy front-desk              # one machine
 fleet deploy                         # all installed machines (in-person-only and local ones are skipped)
-colmena exec --on @workstations -- uptime   # sealed machines are a Colmena hive
+fleet deploy --canary front-desk     # that one first; the rest only if it comes out well
 ```
 Machines that are switched off catch up at the next deploy. An open machine keeps its own
 `configuration.nix` through a deploy ([open machines](keep-open-machines.md)).
+
+A machine that cannot be reached after a deploy goes back to its previous system by itself,
+after ten minutes ([details](run-a-sealed-fleet.md#deploy)).
+
+## See how the machines are
+
+```bash
+fleet status                         # or some: fleet status front-desk, @<tag>
+```
+
+| State | Meaning |
+| --- | --- |
+| `current` | It runs the very system the repo builds for it |
+| `outdated` | It does not: deploy it |
+| `open` | It answers. Its owner's changes are part of its system, so there is nothing to compare |
+| `offline` | No answer |
+
+It also shows units that failed, a kernel waiting for a reboot, and how full the disk is.
+`--json` gives the same to your monitoring; `--fast` skips the comparison.
 
 ## Update everything
 

@@ -7,7 +7,7 @@
 ```
 flake.nix              inputs.fleet = the template; outputs = fleet.lib.mkFleet { root = ./.; }
 site.json              fleet-wide settings: every machine's defaults, people, Wi-Fi, admins
-shared/default.nix     optional: a NixOS module for every machine (it may import more files in shared/)
+shared/default.nix     a NixOS module for every machine (it may import more files in shared/)
 hosts/managed/<name>/  a machine the fleet keeps configuring: sealed or open
 hosts/local/<name>/    a machine installed once, then on its own
   host.json            its own settings, over site.json's ("sealed": true or false)
@@ -18,7 +18,11 @@ hosts/local/<name>/    a machine installed once, then on its own
   identity.json        its public identity (SSH key, age recipient, fleet Tailcat client), recorded by fleet
   …                    any other file of its own, imported by configuration.nix
 secrets/fleet.yaml     the fleet seed (random, made once), encrypted to the admins only
-secrets/common.yaml    encrypted with sops: Tailscale auth key, password hashes, Wi-Fi passphrases, fallback keys
+secrets/common.yaml    encrypted with sops, to every machine: password hashes, Wi-Fi passphrases
+secrets/admin.yaml     encrypted to the admins only: the OAuth client that issues the machines' Tailscale keys
+secrets/hosts/<name>.yaml  a machine's own secrets, encrypted to it alone: its fallback key, and yours
+installer.nix          optional: a NixOS module added to the installer
+journeys.txt           optional: journeys of your own, added to guided fleet's
 ```
 
 A machine's name is its folder's name, and its host name. `managed` and `local` cannot be
@@ -28,7 +32,7 @@ machine names.
 
 | | `hosts/managed/`, `"sealed": true` | `hosts/managed/`, `"sealed": false` (default) | `hosts/local/` |
 | --- | --- | --- | --- |
-| `fleet deploy` | built here, copied by Colmena | sends the fleet's part, builds on the machine | refused |
+| `fleet deploy` | built here, copied over | sends the fleet's part, builds on the machine | refused |
 | `/etc/nixos` on it | none | its own: made at install | its own: made at install |
 | Its own changes | lost at the next deploy | kept: `configuration.nix` and its other files are its own | kept |
 | Back into the repo | | `fleet fetch` | |
@@ -44,7 +48,7 @@ machine names.
                  outputs = fleet.lib.mkMachine { root = ./.; }
   flake.lock     the repo's flake.lock: the same template, the same nixpkgs
   fleet/         the fleet's part: machine.json, site.json, host.json, install.json,
-                 identity.json, common.yaml (encrypted), shared/, README
+                 identity.json, common.yaml and secrets.yaml (encrypted), shared/, README
 ```
 
 It never holds the fleet repo, another machine, or the fleet seed. `sudo nixos-rebuild switch`
@@ -65,6 +69,31 @@ old layout cannot be deployed until it is migrated: it has no `configuration.nix
 Nothing secret per machine is stored. Each machine's identity key, Tailcat key (and so its
 address) and provisioning SSH key are derived from the seed, the host name and a generation
 number. See [Security model](../explanation/security.md#secrets).
+
+## Where a change goes
+
+Everything you change is in your repo. This template is only an input of its `flake.nix`: you never
+edit or fork it, and an update never touches your files.
+
+| To change | Do | It is kept in |
+| --- | --- | --- |
+| A setting, for every machine | `fleet set`, fleet-wide | `site.json` |
+| A setting, for machines alike | `fleet set`, the machine's `tags`; then the tag | `host.json`; `site.json` (`tagged`) |
+| A setting, for one machine | `fleet set`, the machine | its `host.json` |
+| People, Wi-Fi | `fleet user-add`, `fleet wifi-add`, `fleet set` | `site.json` |
+| A secret, of the fleet or of one machine | `fleet secret` | `secrets/` |
+| Anything else NixOS can do, on every machine | edit | `shared/default.nix` |
+| Anything else NixOS can do, on one machine | edit | its `configuration.nix` |
+| The installer | edit | `installer.nix` |
+| Guided `fleet`'s commands | edit | `journeys.txt` ([syntax](../../scripts/journeys.txt)) |
+
+Where your NixOS configuration and the template's disagree on an option, `lib.mkForce` makes yours
+win.
+
+An [open machine](../how-to/keep-open-machines.md) is the one kind that is also changed somewhere
+else: its owner has its `configuration.nix` on the machine, and `fleet fetch` brings that back to
+the repo. If this repo should be the only place, make your machines sealed: `fleet set`,
+fleet-wide, `sealed`.
 
 ## `lib.mkMachine`
 
@@ -96,7 +125,7 @@ in the first layout, the names in `hosts.json` and any directory `hosts/<name>/`
 | `colmenaHive` | The installed sealed machines, for `colmena` (`fleet deploy` takes the open ones itself) |
 | `packages.<system>.<machine>` | An installed machine's system (`toplevel`), for its own architecture: `system` if it sets one, else its hardware report's. `nix flake show` only evaluates it: nothing is built or fetched |
 | `checks.<system>` | `nix flake check`: `host-<machine>` evaluates each installed machine to its full system (nothing is built); `settings` evaluates every machine's settings, installed or not |
-| `packages.<system>.installer` | The fleet's kexec installer (x86_64 only) |
+| `packages.<system>.installer` | The fleet's kexec installer, for that architecture |
 | `packages.<system>.installerBoot`, `installerImage` | The installer as a Limine USB image, without any machine's identity. `fleet image` adds that |
 | `packages.<system>.fleet`, `set-secret` | The CLI and the secrets helper |
 | `apps.<system>.fleet`, `devShells.<system>.default` | `nix run .#fleet`, and the dev shell |
@@ -108,7 +137,7 @@ needs its hardware report first. So `nix flake check` and `fleet deploy` work wh
 ## Settings
 
 Every setting is declared in [`modules/options.nix`](../../modules/options.nix), with its
-type and default. `site.json` sets them for every machine; a machine's `host.json` overrides
+type and default. `site.json` sets them for every machine, or for those with a tag; a machine's `host.json` overrides
 any of them for that machine (in its `configuration.nix`, they are `fleet.*`).
 `fleet set` lists them all with their valid values, and changes them; you can also edit the
 files by hand. A misspelled setting or a wrong value stops the build, naming it.
@@ -119,6 +148,9 @@ files by hand. A misspelled setting or a wrong value stops the build, naming it.
 | `locale` | `"en_US.UTF-8"` | Language and formats |
 | `keyboardLayout` | `"us"` | Keyboard layout |
 | `sealed` | `false` | A machine in `hosts/managed/`: only the fleet changes it, and it has no `/etc/nixos`. `false`: the fleet sends its part to `/etc/nixos`, and the owner changes the rest there. Not for `hosts/local/`; a machine of `hosts.json` is sealed unless it says otherwise |
+| `tags` | `[]` | Labels for machines alike, in a machine's `host.json`: they get the settings of `tagged`, and `fleet deploy @<tag>` picks them |
+| `tagged` | `{}` | Settings by tag (`fleet set`, the tag), in `site.json`, e.g. `"tagged": { "server": { "desktop": { "enable": false } } }`. They win over `site.json`'s own, and the machine's `host.json` wins over them |
+| `desktop.enable` | `true` | KDE Plasma and the desktop apps. `false` for a [server](../how-to/run-servers-and-cloud-machines.md) |
 | `deployUser` | `"admin"` | The admin account `fleet` and Colmena log in as. Must have `sshKeys` |
 | `secrets.admins` | `[]` | Age recipients (`age1...`) who may decrypt everything, the fleet seed included: `age-keygen -y "$SOPS_AGE_KEY_FILE"`. Fleet-wide only |
 | `secrets.agePlugins` | `[]` | Age plugins your key needs, by name: `"yubikey"`, `"tpm"`, … (nixpkgs' `age-plugin-<name>`), wherever sops runs. Fleet-wide only |
@@ -128,6 +160,7 @@ files by hand. A misspelled setting or a wrong value stops the build, naming it.
 | `system` | its hardware report's, else every `systems` entry | A machine's CPU architecture: `x86_64-linux` or `aarch64-linux`. Picks which system `nix flake show` lists and the machine is built as. `fleet install` and `fleet adopt` check the real machine (`uname -m`) first |
 | `disk.manage` | `true` | Partition and format the disk (`fleet install`). `false` keeps the existing disks (`fleet adopt`) |
 | `disk.device` | the largest internal disk | The disk to wipe. Chosen from the hardware report: USB disks are ignored, a `/dev/disk/by-id/...` path is preferred, and a tie for largest is an **error** (set it yourself) |
+| `disk.layout` | `"standard"` | `"standard"`: one disk, btrfs with snapshots. `"custom"`: the `disko.devices` in the machine's `configuration.nix`, for RAID, several disks or ZFS |
 | `disk.encrypt` | `true` | LUKS2 on the root filesystem. Turn off on machines nobody can type a passphrase into |
 | `disk.bootMode` | from the hardware report | `"uefi"` or `"bios"` |
 | `boot.loader` | `"limine"` | `"limine"` (UEFI and legacy BIOS), `"systemd-boot"` (UEFI only) or `"grub"`. Fixed at install time: `install.json` records it and the machine keeps it. On legacy BIOS, `/boot` is a FAT partition unless the loader is GRUB |
@@ -135,9 +168,11 @@ files by hand. A misspelled setting or a wrong value stops the build, naming it.
 | `graphics.virtual3d` | `null` (detect) | VMs only: whether the virtual GPU has 3D (virgl). Detected at every boot from the kernel log; set `true`/`false` to fix it. The result is in `/run/fleet/graphics` |
 | `browser.chromeFlags` | `[]` | Extra Chrome flags. Chrome's launcher adds the graphics flags itself: the virtual GPU on 3D VMs, its own software renderer on VMs without 3D |
 
-The fleet installer (`fleet install`, `fleet image`) is x86_64 only; an aarch64 machine joins
-with `fleet adopt`. An adopted machine sets `system.stateVersion` (its existing value) in its
-`configuration.nix`; an installed one gets it from `install.json`.
+`fleet install` and `fleet image` work for both architectures, on machines with UEFI (x86 ones
+also with BIOS), given a computer that can build for them:
+[ARM machines](../how-to/run-servers-and-cloud-machines.md#arm-machines). An
+adopted machine sets `system.stateVersion` (its existing value) in its `configuration.nix`; an
+installed one gets it from `install.json`.
 
 ### Users
 
@@ -187,15 +222,22 @@ release, and `nix flake check` names them.
 
 | Key | Needed when |
 | --- | --- |
-| `tailscale-auth-key` | any machine has `access.tailscale.enable`. Reusable, pre-approved, tagged |
+| `tailscale-auth-key` | never: `fleet` issues the keys. If you store one (reusable, pre-approved, tagged), every machine joins with it instead ([Tailscale keys](access.md#tailscale-keys)) |
 | `password-hash-<user>` | for each user with `password` |
 | `wifi-<network>` | for each network in `wifi`. The build fails without it |
-| `tailcat-key-<host>` | for each machine with `access.tailcat.fallback`. Written by `fleet`: do not set it yourself |
 
 Set the others with `fleet secret`, or `set-secret value <name>` and `set-secret password
 <user>`. Values are typed with echo off and never written to disk unencrypted.
 
+### A machine's own (`secrets/hosts/<name>.yaml`)
+
+Encrypted to that machine and the admins only. `set-secret --host <name> value <secret>` writes
+it, and the machine's `configuration.nix` uses it with
+`sops.secrets.<secret>.sopsFile = hostSecretsFile;`
+([example](../how-to/run-servers-and-cloud-machines.md#a-secret-for-one-machine)). `fleet sync`
+keeps the machine's `tailcat-key-<name>` there, if it has `access.tailcat.fallback`.
+
 ## Snapshots
 
-On machines installed by `fleet install`, snapper keeps two configs: `home` (`/home`) and
+On machines installed by `fleet install` with the standard disk layout, snapper keeps two configs: `home` (`/home`) and
 `root` (`/`). `snapper list` shows `/`, and `snapper -c home list` shows `/home`.

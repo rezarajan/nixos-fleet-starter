@@ -2,9 +2,26 @@
   config,
   lib,
   secretsFile,
+  hostSecretsFile,
   ...
 }:
 let
+  stored = import ../lib/stored.nix { inherit lib; };
+  # The file a secret is in, or null if it is in the common one and there is none.
+  fileOf =
+    s:
+    let
+      f = builtins.tryEval (toString s.sopsFile);
+    in
+    if f.success then f.value else null;
+  # This machine's own secrets that are not stored yet.
+  missing = lib.attrNames (
+    lib.filterAttrs (
+      _: s:
+      fileOf s == toString hostSecretsFile
+      && !stored hostSecretsFile (lib.head (lib.splitString "/" s.key))
+    ) config.sops.secrets
+  );
   inherit (config.fleet) users deployUser;
   usersWithPassword = lib.filterAttrs (_: u: u.password) users;
   secretName = name: "password-hash-${name}";
@@ -12,11 +29,19 @@ in
 {
   assertions = [
     {
-      assertion = builtins.pathExists secretsFile;
+      assertion = lib.all (s: fileOf s != null) (lib.attrValues config.sops.secrets);
       message = ''
         The fleet's secrets file is missing (or not `git add`ed: flakes ignore untracked files).
         Create it with `set-secret`; see README.
       '';
+    }
+    {
+      assertion = missing == [ ];
+      message = "Not stored yet, among this machine's own secrets: ${toString missing}. Run fleet secret, or: ${
+        lib.concatMapStringsSep "; " (
+          n: "set-secret --host ${config.networking.hostName} value ${n}"
+        ) missing
+      }";
     }
     {
       assertion = config.fleet.timeZone != "CHANGE_ME";

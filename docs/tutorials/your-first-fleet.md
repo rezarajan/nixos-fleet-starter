@@ -50,10 +50,17 @@ The **fleet seed** (`secrets/fleet.yaml`, random, readable only by the admins) i
 first time `fleet` needs it. Every machine's keys, and the Tailcat key `fleet`
 connects with, are derived from the seed, so there is nothing to create per machine.
 
-In the Tailscale admin console (*Settings > Keys*), create a reusable, pre-approved, tagged
-auth key, and store it:
+Your machines join the tailnet with keys that `fleet` has Tailscale issue, one per machine. For
+that it needs an OAuth client. In the Tailscale admin console:
+
+1. *Access controls*: add `"tag:fleet": ["autogroup:admin"]` to `tagOwners`, and an `ssh` rule
+   that lets you in to `tag:fleet` as `root` and `admin`
+   ([both, written out](../reference/access.md#tailscale-keys)).
+2. *Settings > OAuth clients*: create one with the scope `auth_keys` (write) and the tag `tag:fleet`.
+
+Store its secret, and a password for the user:
 ```bash
-set-secret value tailscale-auth-key
+set-secret value tailscale-oauth-secret
 set-secret password user
 ```
 

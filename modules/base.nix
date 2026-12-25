@@ -6,7 +6,8 @@
 }:
 let
   # False on an existing install that keeps its own disks and bootloader (see README).
-  managed = config.fleet.disk.manage;
+  # Nor with a disk layout of its own (disk.layout = "custom"): it may not be btrfs.
+  managed = config.fleet.disk.manage && config.fleet.disk.layout == "standard";
 in
 {
   # ── Boot ────────────────────────────────────────────────────────────────

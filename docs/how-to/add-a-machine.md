@@ -12,7 +12,7 @@ The fleet must be set up once, before its first machine
 | `SOPS_AGE_KEY_FILE` | your shell: the path of your age key (`age-keygen -o <path>` makes one) | `fleet: set SOPS_AGE_KEY_FILE ...` |
 | `secrets.admins` | `site.json`: `age-keygen -y "$SOPS_AGE_KEY_FILE"` | `fleet: set secrets.admins in site.json` |
 | `access.tailcat.region` | `site.json` (`tailcat genkey --region=list`), or `access.tailcat.provisioning` off | the build names the setting |
-| `tailscale-auth-key` | `set-secret value tailscale-auth-key` | the build names the secret |
+| `tailscale-oauth-secret` | `set-secret value tailscale-oauth-secret`: `fleet` issues each machine's Tailscale key with it ([set it up](../reference/access.md#tailscale-keys)) | `fleet: <name> has no way to join the tailnet` |
 | `wifi-<network>`, per network in `wifi` | `set-secret value wifi-<network>` | the build names the secret |
 
 ## Steps

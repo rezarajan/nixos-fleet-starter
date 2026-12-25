@@ -42,7 +42,7 @@ Start $vcs | if [ "$vcs" = jj ]; then jj git init --colocate && jj status; else 
 ? region | Tailcat relay region near the machines (type to search) | filter tailcat genkey --region=list
 ? people | People who log in with a password: user names, space-separated (blank for none)
 ? wifi | Wi-Fi network (SSID) for machines without a cable (blank for none)
-? tailscale-auth-key | Tailscale auth key: admin console > Settings > Keys > Generate auth key (reusable, pre-approved, tagged) | secret
+? tailscale-oauth-secret | Tailscale OAuth client secret: admin console > Settings > OAuth clients (scope auth_keys, tag:fleet). fleet issues each machine's key with it | secret
 ? password-hash-* | Password for * | password each for u in $people; do echo "$u"; done
 ? wifi-main | Passphrase of the Wi-Fi network $wifi | password each [ -z "$wifi" ] || echo main
 Version control is started (init) | [ -e .git ] || [ -d .jj ] || { echo "Nix only sees files that version control knows: run init first" >&2; exit 1; }
@@ -57,7 +57,7 @@ Accounts for $people | for u in $people; do fleet-config add-user "$u" no defaul
 Wi-Fi network | if [ -n "$wifi" ] && ! fleet-config names networks | grep -qx main; then fleet-config add-wifi main "$wifi" no; fi
 Remove the example machine | if fleet-config names machines | grep -qx example-pc; then fleet-config remove-host example-pc; fi
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
-Tailscale auth key (secret) | nix run .#set-secret -- value tailscale-auth-key
+Tailscale OAuth client (secret) | nix run .#set-secret -- value tailscale-oauth-secret
 Passwords for $people (secret) | for u in $people; do nix run .#set-secret -- password "$u" || exit 1; done
 Wi-Fi passphrase (secret) | [ -z "$wifi" ] || nix run .#set-secret -- value wifi-main
 What next | note: Next: add a machine. Change anything later with set, user-add, wifi-add.
@@ -175,7 +175,7 @@ What next | note: Next: deploy.
 
 ### Settings and secrets
 
-## set | Change a setting: fleet-wide, or of one machine, person or Wi-Fi network
+## set | Change a setting: fleet-wide, or of a tag, one machine, person or Wi-Fi network
 ! once
 ? target | What to change | filter fleet-config targets
 ? setting | Which setting | filter fleet-config settings "$target"
@@ -185,18 +185,22 @@ Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add
 Re-encrypt the secrets for the new keys | case "$setting" in secrets.admins*) [ ! -e secrets/fleet.yaml ] || fleet sync ;; esac
 What next | note: Next: deploy (machines already installed), or set again.
 
-## secret | Store a secret: the Tailscale key, a password, a Wi-Fi passphrase
+## secret | Store a secret: what issues Tailscale keys, a password, a Wi-Fi passphrase, a machine's own
 ! once
 ? secret | Which secret (the ones this fleet needs) | filter fleet-config secrets
 ? password-hash-* | New password for * | password each s=${secret%% *}; case $s in password-hash-*) echo "${s#password-hash-}" ;; esac
 ? * | New value of * | secret each s=${secret%% *}; case $s in password-hash-*) ;; *) echo "$s" ;; esac
-Store $secret | s=${secret%% *}; case $s in password-hash-*) nix run .#set-secret -- password "${s#password-hash-}" ;; *) nix run .#set-secret -- value "$s" ;; esac
+Store $secret | s=${secret%% *}; case $s in password-hash-*) nix run .#set-secret -- password "${s#password-hash-}" ;; *:*) nix run .#set-secret -- --host "${s%%:*}" value "${s#*:}" ;; *) nix run .#set-secret -- value "$s" ;; esac
 Let Nix see the changes | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 
 ### Day to day
 
+## status | What each machine runs, and whether it answers
+? on | Machines, or @tags, comma-separated (blank: all)
+Ask them | fleet status ${on:+"$on"}
+
 ## deploy | Deploy changes to the machines (installed ones; local machines are on their own)
-? on | Machines to deploy, comma-separated (blank: all)
+? on | Machines to deploy, or @tags, comma-separated (blank: all)
 Deploy | fleet deploy ${on:+"$on"}
 
 ## hardware | Record a machine's hardware again, after you changed it (a new GPU, more RAM)

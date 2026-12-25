@@ -1,0 +1,11 @@
+{
+  "tags": [
+    "server"
+  ],
+  "disk": {
+    "encrypt": true
+  },
+  "access": {
+    "address": "203.0.113.10"
+  }
+}

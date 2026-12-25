@@ -7,12 +7,14 @@
   tools ? [ ],
   nix ? pkgs.nix,
   template ? "github:rezarajan/nixos-fleet-starter",
+  journeys ? ../scripts/journeys.txt,
 }:
 let
   inherit (pkgs) lib;
   # Every setting `fleet set` offers, from modules/options.nix, one per line:
   #   <scopes> | <setting> | <kind> | <allowed values> | <what it does>
-  # scopes: site (site.json), machine (hosts.json), user, wifi (an entry of users or wifi).
+  # scopes: site (site.json), machine (its host.json), tag (site.json's tagged.<tag>), user,
+  #   wifi (an entry of users or wifi).
   # kind: bool, int, text, enum or list. @name: a list fleet-config makes at run time.
   settings =
     let
@@ -24,6 +26,7 @@ let
         "access.tailcat.region" = "@regions";
         "secrets.agePlugins" = "@plugins";
         sshKeys = "@sshkeys";
+        tags = "@tags";
       };
       inner = t: if t.name == "nullOr" then inner t.nestedTypes.elemType else t;
       kind =
@@ -42,10 +45,18 @@ let
         path:
         if lib.hasPrefix "secrets." path then
           "site"
-        else if path == "system" then
+        else if
+          lib.elem path [
+            "system"
+            "tags"
+            "access.address"
+          ]
+        then
           "machine"
+        else if path == "access.tailscale.clientId" then
+          "site"
         else
-          "site,machine";
+          "site,machine,tag";
       rows =
         scope: prefix: set:
         lib.concatLists (
@@ -122,7 +133,7 @@ in
 pkgs.writeShellApplication {
   name = "fleet-guide";
   runtimeEnv = {
-    FLEET_GUIDE_JOURNEYS = ../scripts/journeys.txt;
+    FLEET_GUIDE_JOURNEYS = journeys;
     FLEET_GUIDE_PATH = lib.makeBinPath (
       with pkgs;
       [

@@ -6,14 +6,17 @@
 #   install   connect, switch to the fleet installer, record its hardware, then `finish`
 #   finish    (second half of install: needs the recorded hardware, so it is built after);
 #             a machine that is not sealed gets its /etc/nixos (`export`)
-#   deploy    sealed: Colmena. Otherwise: send the fleet's part of /etc/nixos, build on the
-#             machine with its own files, switch
+#   deploy    sealed: send the system built here, switch. Otherwise: send the fleet's part of
+#             /etc/nixos, build on the machine with its own files, switch. Either way the machine
+#             goes back by itself if it cannot be reached after the switch (activate.nix).
+#             `fleet deploy` runs these (deploy.nix); exit 75: no answer, 4: some units failed
 #   export    its /etc/nixos, written to a folder
 #   hardware  record its hardware again (and, if not sealed, in its /etc/nixos)
 #   fetch     copy its own files from /etc/nixos into its folder in the fleet repo
 #   adopt     connect, install identity, activate with test, verify, switch, clean up
 #   image     USB stick image carrying this machine's identity
 #   connect   a shell, over whichever route answers
+#   rejoin    a new Tailscale key, for a machine that was removed from the tailnet
 #   address   its Tailcat address
 #   bootstrap a command to paste on it, serving its own Tailcat address
 {
@@ -25,7 +28,6 @@
   git,
   jq,
   gnutar,
-  colmena,
   steps,
   system,
   name,
@@ -36,9 +38,11 @@
   config,
   freshLoader,
   hasInstallFacts,
+  hostKey,
 }:
 let
   inherit (config.fleet) access;
+  inherit (access) address;
   tc = access.tailcat;
   usesTailcat = tc.provisioning || tc.fallback;
   deploy = config.fleet.deployUser;
@@ -71,12 +75,24 @@ let
       default = "";
       value = true;
     };
+    rollback = {
+      default = "600";
+      value = true;
+    };
   };
+  # A deploy does not wait for a machine as an install does: it may simply be off.
+  deployDefaults.wait = "60";
   # Parses exactly the options a program declares; anything else is an error.
   parseOptions =
-    opts:
+    defaults: opts:
     let
-      arm = o: if optionSpecs.${o}.value then "--${o}) ${o}=$2; shift ;;" else "--${o}) ${o}=yes ;;";
+      default = o: defaults.${o} or optionSpecs.${o}.default;
+      arm =
+        o:
+        if optionSpecs.${o}.value then
+          ''--${o}) [ $# -ge 2 ] || { echo "fleet: --${o} needs a value" >&2; exit 2; }; ${o}=$2; shift ;;''
+        else
+          "--${o}) ${o}=yes ;;";
     in
     if opts == [ ] then
       ''
@@ -86,9 +102,7 @@ let
     else
       ''
         via=""
-        ${lib.concatMapStrings (o: "${o}=${lib.escapeShellArg optionSpecs.${o}.default}\n") (
-          lib.remove "via" opts
-        )}
+        ${lib.concatMapStrings (o: "${o}=${lib.escapeShellArg (default o)}\n") (lib.remove "via" opts)}
         while [ $# -gt 0 ]; do
           case "$1" in
             ${lib.concatMapStringsSep "\n      " arm opts}
@@ -99,17 +113,17 @@ let
       '';
 
   # Shared opening of every program: its options, a RAM folder for this run's keys, and the
-  # session (keys derived, routes: --via, then the tailnet name, then the Tailcat address).
+  # session (keys derived, routes: --via, then its name, its access.address, its Tailcat address).
   session = opts: ''
     flake=''${FLEET_FLAKE:-$PWD}
-    ${parseOptions opts}
+    ${parseOptions (if lib.elem "rollback" opts then deployDefaults else { }) opts}
     rt=$(mktemp -d "''${XDG_RUNTIME_DIR:-/tmp}/fleet.XXXXXX")
     trap 'rm -rf "$rt"' EXIT
     step() { echo "==> $*" >&2; }
     fleet-session "$rt" "$flake" ${name} ${toString config.fleet.identity.generation} \
       ${toString tc.generation} ${if usesTailcat then toString tc.region else "0"} \
       ${lib.escapeShellArg (lib.concatStringsSep "," tc.allowedClients)} \
-      ''${via:+"$via"} tailscale:${name}
+      ''${via:+"$via"} tailscale:${name} ${lib.optionalString (address != null) "ssh:${address}"}
   '';
 
   program =
@@ -158,6 +172,16 @@ let
     }
   '';
 
+  # The Tailscale key it joins with (authkey.nix): for one device and a day, or a week for a USB
+  # stick, which may be booted more than once.
+  authKey =
+    lifetime: reusable:
+    lib.optionalString access.tailscale.enable ''
+      fleet-authkey "$rt" "$flake" ${name} ${toString lifetime} ${lib.boolToString reusable} \
+        ${lib.escapeShellArg (lib.concatStringsSep "," access.tailscale.tags)} ${lib.escapeShellArg (toString access.tailscale.clientId)}
+    '';
+  day = 86400;
+
   # The disk passphrase, before anything changes: from the guided fleet (its form puts it in
   # $FLEET_SECRETS), else typed here, twice. Kept only in $rt (deleted on exit), and handed to
   # disko at install time; it is never stored.
@@ -183,20 +207,28 @@ let
   verify = ''
     step "Verifying ${name}'s access paths"
     fleet-verify "$rt" ${name} ${deploy} ${bool access.tailscale.enable} \
-      ${bool (access.ssh.enable && access.ssh.lan)} ${bool (!access.remote)} || keep
+      ${
+        bool (access.ssh.enable && access.ssh.lan)
+      } ${bool (!access.remote)} ${bool config.fleet.desktop.enable} ${
+        lib.optionalString (address != null) address
+      } || keep
   '';
   clean = ''
     step "Removing provisioning access"
     fleet-cleanup "$rt" ${deploy}
   '';
   verifyThenClean = verify + clean;
+
+  toplevel = config.system.build.toplevel;
+  # deploy: a machine that is off is no failure of the rollout (exit 75).
+  answers = ''
+    fleet-wait "$rt" ${deploy} up "$wait" || { echo "fleet: ${name} does not answer (fleet connect ${name}, or --via <route>)" >&2; exit 75; }
+  '';
 in
 {
   install =
     if !config.fleet.disk.manage then
       refuse "install" "${name} keeps its disks (disk.manage = false): use fleet adopt"
-    else if cpu != "x86_64" then
-      refuse "install" "the fleet installer is x86_64 only, and ${name} is ${cpu}: install NixOS on it by hand, then fleet adopt"
     else
       program "install" [ "via" "wait" "yes" ] ''
         ${guards}
@@ -205,6 +237,7 @@ in
         arch
         confirm "This ERASES the disk of the machine reached above and installs ${name}."
         ${lib.optionalString config.fleet.disk.encrypt passphrase}
+        ${authKey day false}
         step "Switching ${name} to the fleet installer"
         fleet-switch "$rt" ${name}
         step "Recording ${name}'s hardware"
@@ -228,7 +261,9 @@ in
         # Its own /etc/nixos: the fleet's part, and its configuration.nix to change there.
         mkdir -p "$rt/extra/etc" && cp -r --no-preserve=mode ${export} "$rt/extra/etc/nixos"
       ''}
-      step "Installing ${name} on ${config.disko.devices.disk.main.device} (${config.fleet.boot.loader})"
+      step "Installing ${name} on ${
+        lib.concatMapStringsSep ", " (d: d.device) (lib.attrValues config.disko.devices.disk)
+      } (${config.fleet.boot.loader})"
       # The disk passphrase, for an encrypted disk (an array: none at all otherwise).
       keys=(${lib.optionalString config.fleet.disk.encrypt ''--disk-encryption-keys /tmp/luks-passphrase "$rt/disk-passphrase"''})
       PATH="$rt/conn/bin:$PATH" nixos-anywhere --phases disko,install \
@@ -257,7 +292,11 @@ in
         fleet-wait "$rt" root up "$wait" || { echo "fleet: nothing answered; pass --via <its current route>" >&2; exit 1; }
         arch
         confirm "This REPLACES the users, services and configuration of the machine reached above (disks are kept)."
+        ${authKey day false}
         step "Installing ${name}'s identity"
+        if [ -s "$rt/id/tailscale-auth-key" ]; then
+          fleet-on "$rt" root "install -D -m 400 /dev/stdin /var/lib/fleet-tailscale/auth-key" < "$rt/id/tailscale-auth-key"
+        fi
         fleet-on "$rt" root 'test ! -f /etc/ssh/ssh_host_ed25519_key || cp -n /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key.pre-fleet'
         fleet-on "$rt" root "install -D -m 400 /dev/stdin /etc/ssh/ssh_host_ed25519_key" < "$rt/id/ssh_host_ed25519_key"
         fleet-on "$rt" root "install -D -m 444 /dev/stdin /etc/ssh/ssh_host_ed25519_key.pub" < "$rt/id/ssh_host_ed25519_key.pub"
@@ -285,7 +324,7 @@ in
         step "${name} adopted and reachable as configured"
       '';
 
-  # Sealed: Colmena builds it here and sends the system. Otherwise the machine builds itself:
+  # Sealed: built here, and the system sent. Otherwise the machine builds itself:
   # it gets the fleet's part of /etc/nixos (flake.nix, flake.lock, fleet/), keeps its own
   # files, builds with both, and only then is its /etc/nixos replaced and the system switched.
   deploy =
@@ -296,16 +335,43 @@ in
     else if sealed then
       writeShellApplication {
         name = "fleet-deploy-${name}";
-        runtimeInputs = [ colmena ];
-        text = ''cd "''${FLEET_FLAKE:-$PWD}" && exec colmena apply --on ${name}'';
+        runtimeInputs = steps ++ [
+          coreutils
+          nix
+        ];
+        text = ''
+          ${parseOptions deployDefaults [
+            "via"
+            "rollback"
+            "wait"
+          ]}
+          rt=$(mktemp -d "''${XDG_RUNTIME_DIR:-/tmp}/fleet.XXXXXX")
+          trap 'rm -rf "$rt"' EXIT
+          step() { echo "==> $*" >&2; }
+          fleet-direct "$rt" ${name} ${lib.escapeShellArg hostKey} "''${via:-${
+            lib.optionalString (address != null) "ssh:${address}"
+          }}"
+          step "Connecting to ${name}"
+          ${answers}
+          if [ "$(fleet-on "$rt" ${deploy} 'readlink -f /run/current-system /nix/var/nix/profiles/system' | sort -u)" = ${toplevel} ]; then
+            step "${name} already runs this system"
+            exit 0
+          fi
+          step "Copying the system to ${name}"
+          PATH="$rt/conn/bin:$PATH" nix copy --no-check-sigs --substitute-on-destination --to ssh-ng://${deploy}@fleet-target ${toplevel}
+          step "Switching ${name}"
+          fleet-activate "$rt" ${deploy} ${toplevel} switch ${deploy} "$rollback" || { echo "fleet: ${name} did not switch; see above" >&2; exit 1; }
+          [ ! -e "$rt/degraded" ] || exit 4
+          step "${name} is deployed"
+        '';
       }
     else if !withEtc then
       refuse "deploy" migrateFirst
     else
-      program "deploy" [ "via" ] ''
+      program "deploy" [ "via" "rollback" "wait" ] ''
         on() { fleet-on "$rt" ${deploy} "$@"; }
         step "Connecting to ${name}"
-        fleet-wait "$rt" ${deploy} up 300 || { echo "fleet: ${name} does not answer (fleet connect ${name}, or --via <route>)" >&2; exit 1; }
+        ${answers}
         if on 'test -L /etc/nixos'; then
           echo "fleet: /etc/nixos on ${name} is a link (to a checkout of the fleet repo): pull there, then sudo nixos-rebuild switch" >&2
           exit 1
@@ -339,8 +405,8 @@ in
         mv /var/lib/fleet-deploy/next /etc/nixos
         rm -rf /etc/nixos.fleet-old
         EOF
-        fleet-activate "$rt" ${deploy} "$(on 'readlink -f /var/lib/fleet-deploy/result')" switch || { echo "fleet: ${name} did not switch: its new /etc/nixos is in place; see above" >&2; exit 1; }
-        fleet-wait "$rt" ${deploy} up 300 || { echo "fleet: ${name} does not answer after the switch: fleet connect ${name}" >&2; exit 1; }
+        fleet-activate "$rt" ${deploy} "$(on 'readlink -f /var/lib/fleet-deploy/result')" switch ${deploy} "$rollback" || { echo "fleet: ${name} did not switch: its new /etc/nixos is in place; see above" >&2; exit 1; }
+        [ ! -e "$rt/degraded" ] || exit 4
         step "${name} is deployed: the fleet's part, with its own configuration.nix"
       '';
 
@@ -424,6 +490,7 @@ in
 
   image = program "image" [ "out" ] ''
     [ -n "$out" ] || { echo "usage: fleet image ${name} --out <file>" >&2; exit 2; }
+    ${authKey (7 * day) true}
     step "Writing the fleet installer image for ${name}"
     fleet-image-identity "$rt" ${name} "$out"
     echo "    wrote $out. It holds ${name}'s keys: keep it safe, delete it after use." >&2
@@ -435,6 +502,26 @@ in
   connect = program "connect" [ "via" "user" ] ''
     exec "$rt/conn/bin/ssh" -l "''${user:-${if hasInstallFacts then deploy else "root"}}" fleet-target
   '';
+
+  rejoin =
+    if !access.tailscale.enable then
+      refuse "rejoin" "${name} is not on the tailnet (access.tailscale.enable is off)"
+    else
+      program "rejoin" [ "via" ] ''
+        step "Connecting to ${name}"
+        fleet-wait "$rt" ${deploy} up 60 || { echo "fleet: ${name} does not answer: pass --via <a route that is not the tailnet>" >&2; exit 1; }
+        if [ "$(fleet-on "$rt" ${deploy} 'tailscale status --json --peers=false' | jq -r .BackendState)" = Running ]; then
+          step "${name} is on the tailnet already: nothing to do"
+          exit 0
+        fi
+        ${authKey day false}
+        if [ -s "$rt/id/tailscale-auth-key" ]; then
+          fleet-on "$rt" ${deploy} "install -D -m 400 /dev/stdin /var/lib/fleet-tailscale/auth-key" < "$rt/id/tailscale-auth-key"
+        fi
+        # tailscaled first: it still has the network map of its last session, which may refuse the key.
+        fleet-on "$rt" ${deploy} "systemctl restart tailscaled.service && systemctl restart tailscaled-autoconnect.service"
+        step "${name} is on the tailnet"
+      '';
 
   address =
     if !usesTailcat then

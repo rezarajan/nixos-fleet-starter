@@ -9,6 +9,7 @@
   fleet-on,
   fleet-provision,
   installer,
+  targetSystem,
 }:
 writeShellApplication {
   name = "fleet-switch";
@@ -33,13 +34,14 @@ writeShellApplication {
     on "test ! -f /var/lib/tailscale/tailscaled.state || install -m 600 /var/lib/tailscale/tailscaled.state $carry/"
     put "$rt/id/ssh_host_ed25519_key" $carry/ssh_host_ed25519_key 400
     put "$rt/id/ssh_host_ed25519_key.pub" $carry/ssh_host_ed25519_key.pub 444
+    [ ! -s "$rt/id/tailscale-auth-key" ] || put "$rt/id/tailscale-auth-key" $carry/tailscale-auth-key 400
     # The Tailcat key rides along too, and serves as a second way in until the switch.
     fleet-provision "$rt" $carry/tailcat
     # The installer's sshd accepts the provisioning key (routes other than Tailscale SSH).
     on "install -d -m 700 /root/.ssh && cat >> /root/.ssh/authorized_keys" < "$rt/id/provision_key.pub"
 
     echo "    uploading the installer" >&2
-    on 'rm -rf /root/kexec && mkdir -p /root/kexec && tar -C /root/kexec -xzf -' < ${installer}/fleet-kexec-installer-x86_64-linux.tar.gz
+    on 'rm -rf /root/kexec && mkdir -p /root/kexec && tar -C /root/kexec -xzf -' < ${installer}/fleet-kexec-installer-${targetSystem}.tar.gz
     boot=$(on 'cat /proc/sys/kernel/random/boot_id')
     on /root/kexec/kexec/run >/dev/null 2>&1 || true
     # Switched: it answers from another boot, as the installer. Not "it went away, then came

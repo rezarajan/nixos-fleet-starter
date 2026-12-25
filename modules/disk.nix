@@ -1,8 +1,11 @@
 # The disk layout (disko), on machines this repo partitions (fleet.disk.manage). The disk is
-# fleet.disk.device, or else chosen from the hardware report.
+# fleet.disk.device, or else chosen from the hardware report. With fleet.disk.layout = "custom"
+# the layout is the machine's own disko.devices (in its configuration.nix) instead: `fleet
+# install` partitions with that, and only the boot loader stays the fleet's.
 { config, lib, ... }:
 let
   cfg = config.fleet.disk;
+  standard = cfg.manage && cfg.layout == "standard";
   device = if cfg.device != null then cfg.device else autoDevice;
 
   # ── Choosing the disk from the hardware report ──────────────────────────────
@@ -116,17 +119,21 @@ in
     {
       assertions = [
         {
-          assertion = !cfg.manage || device != null;
+          assertion = !standard || device != null;
           message =
             if internal == [ ] then
               "No internal disk in this machine's hardware report. Set disk.device, or disk.manage = false for an existing install."
             else
               "Cannot choose the disk to erase: several disks share the largest size (${candidates}). Set disk.device for this machine.";
         }
+        {
+          assertion = !(cfg.manage && cfg.layout == "custom") || config.disko.devices.disk != { };
+          message = "disk.layout is \"custom\", but this machine declares no disko.devices.disk: describe its disks in its configuration.nix.";
+        }
       ];
     }
 
-    (lib.mkIf cfg.manage {
+    (lib.mkIf standard {
       disko.devices.disk.main = {
         type = "disk";
         inherit device;

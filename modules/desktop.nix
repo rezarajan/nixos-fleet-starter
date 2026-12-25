@@ -1,5 +1,11 @@
-{ pkgs, ... }:
+# The graphical session, unless fleet.desktop.enable is off (a server).
 {
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+lib.mkIf config.fleet.desktop.enable {
   # ── KDE Plasma 6: the closest thing to a Windows layout ─────────────────
   services.desktopManager.plasma6.enable = true;
   services.displayManager.sddm = {

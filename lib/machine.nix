@@ -11,7 +11,8 @@
 #       machine.json               its name, kind and architecture
 #       site.json  host.json       the fleet-wide settings, and its own
 #       install.json identity.json what fleet recorded (release, boot loader; its public keys)
-#       common.yaml                the secrets, encrypted (it decrypts only its own)
+#       common.yaml                the secrets every machine shares, encrypted
+#       secrets.yaml               its own secrets, encrypted to it alone (if it has any)
 #       shared/                    the fleet repo's shared/ (NixOS modules for every machine)
 #     configuration.nix            the machine's: yours to change
 #     hardware-configuration.nix   the machine's: its hardware (./facter.json), and yours
@@ -23,8 +24,8 @@ let
   opt = p: if builtins.pathExists p then p else null;
 
   # name, kind (managed, local, legacy), site: site.json, host: its settings (and hostFile,
-  # where they are, for messages), identity, install, facter, shared, configuration: paths or
-  # null. withFacts = false: as a fresh install would see it (no install.json).
+  # where they are, for messages), identity, install, facter, shared, configuration,
+  # hostSecrets: paths or null. withFacts = false: as a fresh install would see it (no install.json).
   modules =
     {
       name,
@@ -37,6 +38,7 @@ let
       facter ? null,
       shared ? null,
       configuration ? null,
+      hostSecrets ? null,
       withFacts ? true,
     }:
     [
@@ -48,6 +50,14 @@ let
         _file = site; # so a warning or error names the file
         fleet = lib.mkDefault (lib.importJSON site);
       }
+    ]
+    # Its tags' settings (site.json's tagged.<tag>): over site.json's, under its own. Two tags
+    # that disagree on a setting are an error, which the machine settles by setting it itself.
+    ++ map (tag: {
+      _file = "${toString site} (tagged.${tag})";
+      fleet = lib.mkOverride 900 ((lib.importJSON site).tagged.${tag} or { });
+    }) (host.tags or [ ])
+    ++ [
       {
         _file = hostFile;
         fleet = host;
@@ -56,6 +66,8 @@ let
         { lib, ... }:
         {
           networking.hostName = name;
+          # Its own secrets file (it may not exist yet): sops.secrets.<name>.sopsFile = hostSecretsFile;
+          _module.args.hostSecretsFile = hostSecrets;
           # The fleet's Tailcat client, recorded with the machine's identity.
           fleet.access.tailcat.fleetClient = lib.mkIf (identity != null) (
             (lib.importJSON identity).tailcatClient or null
@@ -111,6 +123,7 @@ let
             install = opt (f + "/install.json");
             facter = opt (root + "/facter.json");
             shared = opt (f + "/shared");
+            hostSecrets = f + "/secrets.yaml";
             configuration = opt (root + "/configuration.nix");
           }
           ++ [ { nixpkgs.hostPlatform = lib.mkOverride 1500 m.system; } ];

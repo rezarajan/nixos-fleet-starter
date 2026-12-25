@@ -30,6 +30,17 @@
   `fleet image` adds the host's identity to the file afterwards. Store paths are readable by
   every user on a machine. Treat the finished image and the stick as secret, and delete
   the file after use.
+- **Common secrets are common.** Every machine can decrypt all of `secrets/common.yaml`:
+  every person's password hash, every Wi-Fi passphrase. Whoever takes over
+  one machine has them. What only one machine needs belongs in `secrets/hosts/<name>.yaml`
+  (`set-secret --host`), which no other machine can decrypt. Break-glass keys are kept there;
+  `fleet sync` moves those of an older repo out of `common.yaml`. Git's history keeps the old
+  copies, so if a machine may have been compromised, also raise `access.tailcat.generation`.
+- **Tailscale keys are issued one at a time.** A machine gets a key for one device and one day, and
+  deletes it once it has joined. What issues them, the OAuth client secret in `secrets/admin.yaml`,
+  is for the admins only: no machine can decrypt it, and it can do nothing but add devices with
+  your tags. The key on a USB stick lasts a week and is reusable, like the identity beside it: keep
+  the stick as you would keep the machine.
 - **Each machine decrypts secrets with its own identity key.** sops's config is built by
   Nix from `secrets.admins` and each `identity.json`. If a machine is lost or
   compromised, bump `identity.generation` and reinstall it: its old key stops
@@ -52,6 +63,15 @@ are both WireGuard tunnels to a key you control (your tailnet's node, or the mac
 Tailcat key). With a plain `ssh:` route over an untrusted network, there is no such tunnel.
 Prefer Tailscale or Tailcat there.
 
+Once a machine is installed its key is known. Without Tailscale, `fleet deploy` of a sealed
+machine and `fleet status` accept only the host key in its `identity.json`.
+
+## Deploying from CI
+
+CI needs no secret of the fleet: sealed machines deploy without an age key. What it does need is
+a login as the deploy user, who has sudo. So whoever can run the deploy job, or change the
+branch it deploys, controls every machine it reaches: protect both.
+
 ## Tailcat: why it is optional
 
 Tailcat is a second way in that keeps working when the tailnet does not. The trade-offs:
@@ -70,5 +90,4 @@ way in is not worth these trade-offs for you. Provisioning then depends on Tails
 ## Why the template holds no real config
 
 The template is shared: anyone may read or fork it. Your machines' names, keys and secrets
-live only in your private fleet repo, and the template's `checks.no-real-config` fails if
-any appear in it.
+live only in your private fleet repo.

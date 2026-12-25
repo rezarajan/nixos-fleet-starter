@@ -6,7 +6,7 @@ case "${1:-} ${2:-}" in
   "run .#set-secret")
     shift 3
     cfg=$(mktemp)
-    jq -r '"creation_rules:", "  - path_regex: secrets/[^/]+\\.yaml$", "    key_groups:", "      - age:",
+    jq -r '"creation_rules:", "  - path_regex: secrets/(hosts/)?[^/]+\\.yaml$", "    key_groups:", "      - age:",
       (.secrets.admins[] | "          - " + .)' site.json >"$cfg"
     SOPS_CONFIG=$cfg exec set-secret "$@" ;;
   *) echo "nix (journey tests): not available here: nix $*" >&2; exit 1 ;;

@@ -4,12 +4,12 @@
 # activation, where fleet-tailcat-provision (modules/access.nix) takes over the same key.
 {
   writeShellApplication,
-  callPackage,
-  tailcat,
+  targetPkgs, # the machine's, which runs these: not those of the computer you type fleet on
   fleet-on,
 }:
 let
-  login = callPackage ../tailcat-login.nix { };
+  inherit (targetPkgs) tailcat;
+  login = targetPkgs.callPackage ../tailcat-login.nix { };
 in
 writeShellApplication {
   name = "fleet-provision";

@@ -27,7 +27,7 @@ identity are carried over to the next system:
 | Identity | What it is | Why it matters |
 | --- | --- | --- |
 | Tailscale state | The machine's membership in your tailnet (its node key) | The installer and the new system come back as the *same tailnet device*, with the same name and IP |
-| Identity key | The machine's SSH host key. Its *age recipient* (the public form sops encrypts to) is in the machine's `identity.json` | Lets the machine decrypt the fleet's secrets, including the Tailscale auth key: the spare key to rejoin if the state is lost |
+| Identity key | The machine's SSH host key. Its *age recipient* (the public form sops encrypts to) is in the machine's `identity.json` | Lets the machine decrypt the fleet's secrets, such as Wi-Fi passphrases and passwords |
 | Tailcat key | The key behind the machine's Tailcat address | Gives the machine the *same Tailcat address* in every stage: a second, independent way in |
 | Provisioning SSH key | The key `fleet` logs in with through Tailcat | Lets only `fleet` use that second way in |
 

@@ -50,7 +50,17 @@ in
     };
     # A machine in hosts/managed/: whether only the fleet changes it. Machines in hosts/local/
     # are never sealed; a machine described in the old hosts.json is, unless it says otherwise.
-    sealed = bool false "Only the fleet changes it (CI/CD), and it has no /etc/nixos. Off: the fleet sends its part to /etc/nixos, and you change the rest there";
+    sealed = bool false "Only the fleet changes it, and it has no /etc/nixos. Off: the fleet sends its part to /etc/nixos, and you change the rest there";
+
+    # Machines alike share their settings: site.json's tagged.<tag> applies to every machine with
+    # that tag, over site.json's own and under the machine's (lib/machine.nix applies them).
+    tags = strs "Labels for machines alike, e.g. server: they get site.json's tagged.<tag> settings, and fleet deploy @<tag> picks them";
+    tagged = mkOption {
+      type = types.attrsOf (types.attrsOf types.anything);
+      default = { };
+      internal = true; # not a setting itself: each tag is a target of its own (fleet set "tag <tag>")
+      description = "Settings (fleet.*) of the machines with a tag, by tag (site.json only)";
+    };
 
     secrets = {
       admins = strs "Age recipients (age1...) who can decrypt the secrets, the fleet seed included";
@@ -99,7 +109,19 @@ in
     };
 
     access = {
-      tailscale.enable = bool true "Reach it over the tailnet (Tailscale SSH)";
+      tailscale = {
+        enable = bool true "Reach it over the tailnet (Tailscale SSH)";
+        tags = mkOption {
+          type = types.listOf (types.strMatching "tag:[A-Za-z0-9-]+");
+          default = [ "tag:fleet" ];
+          description = "Tailnet tags of the keys fleet issues (tag:...): your OAuth client must have them";
+        };
+        clientId = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = "Client ID of a federated identity: fleet then issues keys with a trusted issuer's token ($TS_ID_TOKEN)";
+        };
+      };
       ssh = {
         enable = bool false "OpenSSH, keys only";
         lan = bool false "OpenSSH also on the local network, not just the tailnet";
@@ -130,6 +152,11 @@ in
           description = "The fleet's Tailcat client key, from hosts/<name>/identity.json (set by mkFleet)";
         };
       };
+      address = mkOption {
+        type = types.nullOr (types.strMatching "[A-Za-z0-9.-]+");
+        default = null;
+        description = "Where OpenSSH reaches it when its name alone does not (no tailnet): a DNS name or IPv4 address";
+      };
       remote = mkOption {
         type = types.bool;
         readOnly = true;
@@ -151,6 +178,14 @@ in
     disk = {
       manage = bool true "Partition and format the disk (off to keep an existing one: fleet adopt)";
       encrypt = bool true "Encrypt the disk (off where nobody can type a passphrase at boot)";
+      layout = mkOption {
+        type = types.enum [
+          "standard"
+          "custom"
+        ];
+        default = "standard";
+        description = "standard: one disk, btrfs with snapshots. custom: the disko.devices in its configuration.nix (RAID, several disks, ZFS)";
+      };
       bootMode = mkOption {
         type = types.enum [
           "uefi"
@@ -180,6 +215,7 @@ in
       default = 1;
       description = "Raise to rotate the machine's identity key";
     };
+    desktop.enable = bool true "KDE Plasma and the desktop apps (off: a server, with no graphical session)";
     graphics.virtual3d = mkOption {
       type = types.nullOr types.bool;
       default = null;

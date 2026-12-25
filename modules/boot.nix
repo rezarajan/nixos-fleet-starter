@@ -8,7 +8,12 @@
 # fixed when a machine is installed: `fleet install` records it in hosts/<name>/install.json,
 # and an installed machine keeps that loader even if the fleet default changes. To switch a
 # machine to another loader, reinstall it.
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.fleet.boot;
   disk = config.fleet.disk;
@@ -22,6 +27,10 @@ in
           {
             assertion = cfg.loader != "systemd-boot" || uefi;
             message = "boot.loader = \"systemd-boot\" needs UEFI, but this machine boots with legacy BIOS. Use \"limine\" or \"grub\".";
+          }
+          {
+            assertion = uefi || pkgs.stdenv.hostPlatform.isx86;
+            message = "disk.bootMode is \"bios\", which only x86 machines have: an ARM machine boots with UEFI.";
           }
         ];
         # The boot menu is the "undo button": keep the last 10 generations.
@@ -37,8 +46,8 @@ in
           biosSupport = !uefi;
           # Legacy BIOS on GPT: stage 1 in the disk's first sector, stage 2 in the
           # 1 MB BIOS boot partition (partition 1, see disk.nix).
-          biosDevice = lib.mkIf (!uefi) config.disko.devices.disk.main.device;
-          partitionIndex = lib.mkIf (!uefi) 1;
+          biosDevice = lib.mkIf (!uefi && disk.layout == "standard") config.disko.devices.disk.main.device;
+          partitionIndex = lib.mkIf (!uefi && disk.layout == "standard") 1;
         };
       })
 

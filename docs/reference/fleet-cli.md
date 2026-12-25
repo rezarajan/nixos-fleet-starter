@@ -15,7 +15,9 @@ Everything below runs directly, as before.
 | --- | --- |
 | `fleet install <host>` | Wipes the machine and installs `<host>`, in one command. Needs `disk.manage = true` (the default). Asks you to type the host name first, unless `--yes`. Stages below |
 | `fleet adopt <host>` | Takes over an existing NixOS install and keeps its disks. Needs `disk.manage = false` and the machine's `facter.json` |
-| `fleet deploy [<host>,...]` | Deploys every installed machine the fleet keeps configuring, or those named (commas or spaces). Sealed ones: built here and copied by Colmena, all at once. Open ones, one by one: sends the fleet's part of its `/etc/nixos` (`flake.nix`, `flake.lock`, `fleet/`), builds on the machine with its own `configuration.nix`, and switches only if that built. Refuses local machines, and an open machine whose `/etc/nixos` is a link (a clone of the repo: rebuild there) |
+| `fleet deploy [<host>\|@<tag> ...]` | Deploys every installed machine the fleet keeps configuring, or those named (commas or spaces), several at once. A machine that cannot be reached afterwards goes back to its previous system. Sealed ones: built here and copied over. Open ones: sends the fleet's part of its `/etc/nixos` (`flake.nix`, `flake.lock`, `fleet/`), builds on the machine with its own `configuration.nix`, and switches only if that built. Refuses local machines, and an open machine whose `/etc/nixos` is a link (a clone of the repo: rebuild there) |
+| `fleet status [<host>\|@<tag> ...]` | Asks each machine what it runs, and compares it with what the repo builds ([states](../how-to/day-to-day.md#see-how-the-machines-are)) |
+| `fleet rejoin <host>` | Gives a machine a new Tailscale key, after you removed it from the tailnet. Reach it with `--via`, or its Tailcat address |
 | `fleet hardware <host>` | Records the machine's hardware again (after you change it): runs `nixos-facter` on it and writes its `facter.json` in the repo, and on an open machine in `/etc/nixos` too. Then commit and deploy |
 | `fleet fetch <host>` | An open or local machine's own files from its `/etc/nixos` (everything but the fleet's part) into its folder in the repo. Review with `git diff`, then commit. A file deleted on the machine stays in the repo |
 | `fleet export <host> --out <dir>` | Writes the machine's `/etc/nixos` into `<dir>`: the fleet's part is replaced, the machine's own files are added only where `<dir>` has none. `install` does this for open and local machines |
@@ -26,7 +28,7 @@ Everything below runs directly, as before.
 | `fleet bootstrap <host>` | Prints a command to paste, as root, on a machine that has a shell but no other route. It serves the host's own Tailcat address, and contains its key, so send it privately |
 | `fleet sync` | Creates the fleet seed if missing, records each host's public identity, and re-encrypts secrets to it. `install`, `adopt` and `image` run it first; run it yourself only after turning on `access.tailcat.fallback` for an installed machine |
 
-Every command needs your age key where sops looks for it: `SOPS_AGE_KEY_FILE` (sops's
+Every command except `status`, `export` and the `deploy` of sealed machines needs your age key where sops looks for it: `SOPS_AGE_KEY_FILE` (sops's
 standard variable) set to your key file (a plain key, or a plugin's key file with
 `secrets.agePlugins` set), or sops's own default, `~/.config/sops/age/keys.txt`. sops's config
 comes from Nix (`SOPS_CONFIG`).
@@ -35,8 +37,14 @@ comes from Nix (`SOPS_CONFIG`).
 
 | Option | Applies to | Meaning |
 | --- | --- | --- |
-| `--via <route>` | `install`, `adopt`, `connect`, `deploy` (open machines), `hardware`, `fetch` | A route to try first. Optional |
-| `--wait <seconds>` | `install`, `adopt` | How long to wait for the machine to answer. Default 1800 |
+| `--via <route>` | `install`, `adopt`, `connect`, `deploy` (one machine), `rejoin`, `hardware`, `fetch` | A route to try first. Optional. Deploying a sealed machine uses it instead of its name, and takes no `tailcat:` route |
+| `--wait <seconds>` | `install`, `adopt`, `deploy`, `status` | How long to wait for the machine to answer. Default 1800; `deploy` 60, `status` 15 |
+| `--canary <machines>` | `deploy` | Deploy these first, and stop unless all of them come out well |
+| `--parallel <n>` | `deploy` | How many machines at once. Default 10 |
+| `--rollback <seconds>` | `deploy` | How long a machine waits to be reached again before it goes back. Default 600; 0: never |
+| `--dry-run` | `deploy` | Build everything, change nothing |
+| `--batch <n>` | `deploy` | How many machines to evaluate at once. Default 10; fewer takes less memory |
+| `--json`, `--fast` | `status` | Output for programs; answers only, without evaluating the fleet |
 | `--yes` | `install`, `adopt` | Skip the "type the host name" prompt |
 | `--out <file>` | `image` | Where to write the USB image |
 | `--user <name>` | `connect` | Log in as this user |
@@ -58,7 +66,8 @@ comes from Nix (`SOPS_CONFIG`).
 
 ## Routes
 
-Every machine is always tried at its **tailnet name**, then its **derived Tailcat address**.
+Every machine is always tried at its **tailnet name**, then its `access.address` if it has one,
+then its **derived Tailcat address**.
 `--via` adds a route to try *first*. It is optional.
 
 | Route | Example | Use when |
@@ -93,6 +102,10 @@ lets a new machine decrypt its secrets.
 | `0` | Done: the machine is set up, every enabled access path was verified, and the provisioning access is removed |
 | `1` | Stopped. The message says why. If the machine was already changed, the provisioning Tailcat access is **kept** so you can get in (`fleet connect <host>`) |
 | `2` | Wrong arguments (usage is printed) |
+
+`fleet deploy` ends with `1` if a machine failed, came out with failed units, or was not reached
+because the canary stopped the rollout. A machine that is off counts as a failure only if you
+named it.
 
 ## Files
 

@@ -13,7 +13,7 @@ from it, it comes up as `<host>` on your tailnet and on its own Tailcat address,
 
 - The machine is in the fleet: `fleet add` ([How to add a machine](add-a-machine.md)).
 - `SOPS_AGE_KEY_FILE` points at your age key, `secrets.admins` and `access.tailcat.region` are set in
-  `site.json`, and `tailscale-auth-key` is stored
+  `site.json`, and `tailscale-oauth-secret` is stored
   ([tutorial](../tutorials/your-first-fleet.md)).
 - A USB stick of 2 GB or more. **It is overwritten.**
 - The machine can get to the internet, over **one** of:

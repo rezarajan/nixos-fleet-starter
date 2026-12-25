@@ -51,7 +51,8 @@ in
 
     # ── Nvidia, auto-selected from the report ──────────────────────────────
     (lib.mkIf useProprietary {
-      services.xserver.videoDrivers = [ "nvidia" ];
+      services.xserver.videoDrivers = [ "nvidia" ]; # loads the driver, with or without a desktop
+      hardware.graphics.enable = lib.mkDefault true; # its libraries: CUDA on a server needs them too
       hardware.nvidia = {
         modesetting.enable = true; # required for Wayland
         open = lib.mkDefault allModern;

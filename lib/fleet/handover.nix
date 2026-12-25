@@ -19,6 +19,10 @@ writeShellApplication {
       on 'install -d -m 700 /mnt/var/lib/tailscale && cp -a /var/lib/tailscale/. /mnt/var/lib/tailscale/'
       echo "    ✓ Tailscale state handed over: the same tailnet device" >&2
     fi
+    # In case the installer never joined the tailnet: the new system does, with the same key.
+    if [ "$keepTailscale" = 1 ] && [ -s "$rt/id/tailscale-auth-key" ]; then
+      put "$rt/id/tailscale-auth-key" /mnt/var/lib/fleet-tailscale/auth-key 400
+    fi
     if [ "$provisioning" = 1 ] && [ -s "$rt/address" ]; then
       for f in server.private.json allow authorized_keys; do
         put "$rt/id/tailcat/$f" "/mnt/var/lib/fleet-provision/tailcat/$f" 400

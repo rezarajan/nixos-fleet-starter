@@ -1,8 +1,8 @@
 # The fleet installer as a USB stick image: one FAT32 partition that Limine boots on UEFI
-# (EFI/BOOT/BOOTX64.EFI) and on legacy BIOS (stage 1 in the MBR, limine-bios.sys on the
-# partition). It loads the installer's kernel and initrd, plus /identity.img: a second initrd
-# with one machine's identity. Here it is empty; `fleet image <host>` puts the machine's in,
-# at write time, so no machine's keys are ever in the Nix store.
+# (EFI/BOOT/BOOTX64.EFI, or BOOTAA64.EFI for ARM) and, for x86, on legacy BIOS (stage 1 in the
+# MBR, limine-bios.sys on the partition). It loads the installer's kernel and initrd, plus
+# /identity.img: a second initrd with one machine's identity. Here it is empty; `fleet image
+# <host>` puts the machine's in, at write time, so no machine's keys are ever in the Nix store.
 {
   runCommand,
   util-linux,
@@ -12,7 +12,14 @@
   cpio,
   gzip,
   installerBoot,
+  # The machines' package set, which may be of another architecture than the one this is built
+  # on: only its boot loader file is copied, nothing of it runs.
+  targetPkgs,
 }:
+let
+  x86 = targetPkgs.stdenv.hostPlatform.isx86_64;
+  efi = if x86 then "BOOTX64.EFI" else "BOOTAA64.EFI";
+in
 runCommand "fleet-installer-image"
   {
     nativeBuildInputs = [
@@ -54,9 +61,13 @@ runCommand "fleet-installer-image"
     mcopy -i $p $boot/initrd ::/initrd
     mcopy -i $p identity.img ::/identity.img
     mcopy -i $p limine.conf ::/limine.conf
-    mcopy -i $p ${limine}/share/limine/limine-bios.sys ::/limine-bios.sys
-    mcopy -i $p ${limine}/share/limine/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
-    limine bios-install $img >/dev/null
+    mcopy -i $p ${targetPkgs.limine}/share/limine/${efi} ::/EFI/BOOT/${efi}
+    ${
+      if x86 then
+        "mcopy -i $p ${limine}/share/limine/limine-bios.sys ::/limine-bios.sys; limine bios-install $img >/dev/null"
+      else
+        ""
+    }
 
     mkdir $out && mv $img $out/
   ''

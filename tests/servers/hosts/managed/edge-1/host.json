@@ -1,0 +1,8 @@
+{
+  "sealed": true,
+  "access": {
+    "tailscale": {
+      "enable": true
+    }
+  }
+}

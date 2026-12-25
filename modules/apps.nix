@@ -40,66 +40,70 @@
         inherit (base) meta;
       };
     in
-    {
-      # The only unfree software on these machines. Everything else must be free, or the
-      # build fails, so nothing proprietary can sneak in.
-      nixpkgs.config.allowUnfreePredicate =
-        pkg:
-        builtins.elem (lib.getName pkg) [
-          "google-chrome"
-          "nvidia-x11"
-          "nvidia-kernel-modules" # closed modules, used by the legacy (GTX 10-series and older) driver
-          "nvidia-settings"
-          "nvidia-persistenced"
-          "prl-tools" # Parallels guest tools, only if the VM is on Parallels
+    lib.mkMerge [
+      {
+        # The only unfree software on these machines. Everything else must be free, or the
+        # build fails, so nothing proprietary can sneak in.
+        nixpkgs.config.allowUnfreePredicate =
+          pkg:
+          builtins.elem (lib.getName pkg) [
+            "google-chrome"
+            "nvidia-x11"
+            "nvidia-kernel-modules" # closed modules, used by the legacy (GTX 10-series and older) driver
+            "nvidia-settings"
+            "nvidia-persistenced"
+            "prl-tools" # Parallels guest tools, only if the VM is on Parallels
+          ];
+      }
+
+      (lib.mkIf config.fleet.desktop.enable {
+        environment.systemPackages = with pkgs; [
+          # Document suite (ArtCraft): all in nixpkgs, no custom packaging.
+          pdfcraft # PDF viewer/editor
+          wordcraft # word processor (.docx)
+          gridcraft # spreadsheets (.xlsx)
+
+          chrome
+
+          # Everyday extras
+          vlc
+          kdePackages.gwenview
+          kdePackages.ark
+          kdePackages.kcalc
+          ghostty # terminal (GPU-accelerated; falls back to software rendering in VMs)
         ];
 
-      environment.systemPackages = with pkgs; [
-        # Document suite (ArtCraft): all in nixpkgs, no custom packaging.
-        pdfcraft # PDF viewer/editor
-        wordcraft # word processor (.docx)
-        gridcraft # spreadsheets (.xlsx)
-
-        chrome
-
-        # Everyday extras
-        vlc
-        kdePackages.gwenview
-        kdePackages.ark
-        kdePackages.kcalc
-        ghostty # terminal (GPU-accelerated; falls back to software rendering in VMs)
-      ];
-
-      # Video recording. Spectacle (built into Plasma) can also record the screen.
-      programs.obs-studio = {
-        enable = true;
-        enableVirtualCamera = true;
-      };
-
-      # Chrome policies: the browser comes configured, and users cannot disable them.
-      programs.chromium = {
-        enable = true;
-        extraOpts = {
-          DefaultBrowserSettingEnabled = false;
-          MetricsReportingEnabled = false;
-          BrowserSignin = 0;
-          ExtensionInstallForcelist = [
-            # uBlock Origin
-            "cjpalhdlnbpafiamejdnhcphjbkeiagm;https://clients2.google.com/service/update2/crx"
-          ];
+        # Video recording. Spectacle (built into Plasma) can also record the screen.
+        programs.obs-studio = {
+          enable = true;
+          enableVirtualCamera = true;
         };
-      };
 
-      # Open the right program for each file type.
-      xdg.mime.defaultApplications = {
-        "application/pdf" = "ai.storyteller.pdfcraft.desktop";
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" =
-          "ai.storyteller.wordcraft.desktop";
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" =
-          "ai.storyteller.gridcraft.desktop";
-        "x-scheme-handler/http" = "google-chrome.desktop";
-        "x-scheme-handler/https" = "google-chrome.desktop";
-        "text/html" = "google-chrome.desktop";
-      };
-    };
+        # Chrome policies: the browser comes configured, and users cannot disable them.
+        programs.chromium = {
+          enable = true;
+          extraOpts = {
+            DefaultBrowserSettingEnabled = false;
+            MetricsReportingEnabled = false;
+            BrowserSignin = 0;
+            ExtensionInstallForcelist = [
+              # uBlock Origin
+              "cjpalhdlnbpafiamejdnhcphjbkeiagm;https://clients2.google.com/service/update2/crx"
+            ];
+          };
+        };
+
+        # Open the right program for each file type.
+        xdg.mime.defaultApplications = {
+          "application/pdf" = "ai.storyteller.pdfcraft.desktop";
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document" =
+            "ai.storyteller.wordcraft.desktop";
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" =
+            "ai.storyteller.gridcraft.desktop";
+          "x-scheme-handler/http" = "google-chrome.desktop";
+          "x-scheme-handler/https" = "google-chrome.desktop";
+          "text/html" = "google-chrome.desktop";
+        };
+      })
+    ];
 }

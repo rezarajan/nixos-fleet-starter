@@ -22,7 +22,7 @@ cd "$HOME" && run new dir=my-fleet vcs=git && cd my-fleet
 [ -d .git ] || fail "new did not start git"
 
 "$FLEET_SEED_TAILCAT" "$HOME/.cache" # its relay regions, offline
-printf '%s\n' tskey-first pw-alice pw-alice wifi-pass |
+printf '%s\n' tskey-client-first pw-alice pw-alice wifi-pass |
   run setup "key=$key" "sshkey=$HOME/.ssh/id_ed25519" timezone=America/New_York region=301 people=alice wifi=Office
 # Nix sees only what git knows: the secrets setup stored must be tracked.
 git ls-files --error-unmatch secrets/common.yaml >/dev/null || fail "setup left secrets/common.yaml untracked: Nix cannot see it"
@@ -47,6 +47,21 @@ run user-remove user=carol sure_user=yes
 printf '%s\n' guest-pass | run wifi-add network=guest "ssid=Guest Wi-Fi" hidden=yes
 run wifi-remove network=guest
 printf '%s\n' tskey-second | run secret "secret=tailscale-auth-key [stored]"
+# What issues the machines' keys: the admins' alone, and only if it is what it should be.
+[ "$(SOPS_AGE_KEY_FILE=$key sops decrypt --extract '["tailscale-oauth-secret"]' secrets/admin.yaml)" = tskey-client-first ] ||
+  fail "setup did not store the OAuth client secret in secrets/admin.yaml"
+printf '%s\n' tskey-auth-wrong | refused secret "secret=tailscale-oauth-secret [stored]"
+# A tag: a machine gets it, then it is a target like any other, until nothing is set for it.
+refused set "target=tag lab" setting=desktop.enable "value=set false"
+run set "target=machine pc" setting=tags "value=add lab"
+run set "target=tag lab" setting=desktop.enable "value=set false"
+[ "$(jq -c .tagged site.json)" = '{"lab":{"desktop":{"enable":false}}}' ] || fail "the tag's setting is not in site.json"
+run set "target=tag lab" setting=desktop.enable value=unset
+run set "target=machine pc" setting=tags value=unset
+# One machine's own Tailscale key, over the fleet's.
+printf '%s\n' tskey-auth-pc | run secret "secret=pc:tailscale-auth-key [optional]"
+[ "$(SOPS_AGE_KEY_FILE=$key sops decrypt --extract '["tailscale-auth-key"]' secrets/hosts/pc.yaml)" = tskey-auth-pc ] ||
+  fail "pc's own Tailscale key is not in secrets/hosts/pc.yaml"
 refused remove host=office-1 sure_host=no
 run remove host=office-1 sure_host=yes
 run remove host=kiosk sure_host=yes

@@ -16,47 +16,118 @@
   hostNames,
   hasHostFile,
   admins,
-  installer,
-  installerImage,
+  installerFor, # by the machine's architecture, as are the images
+  imageFor,
+  pkgsFor,
+  systemOf,
   sopsConfigFile,
   agePlugins,
   exports,
-  colmena,
   machines,
-  remoteHosts,
-  openHosts,
+  isReady,
+  identityOf,
 }:
 let
   inherit (pkgs) writeShellApplication;
-  call = pkgs.lib.callPackageWith (pkgs // steps // { inherit installer installerImage; });
-
-  steps = rec {
-    fleet-connect = call ./connect.nix { };
-    fleet-derive = call ./derive.nix { };
-    inherit (call ./on.nix { }) fleet-on fleet-wait;
-    fleet-session = call ./session.nix { inherit fleet-connect fleet-derive agePlugins; };
-    fleet-provision = call ./provision.nix { inherit fleet-on; };
-    fleet-switch = call ./switch.nix { inherit fleet-on fleet-provision; };
-    fleet-record = call ./record.nix { inherit fleet-on; };
-    fleet-handover = call ./handover.nix { inherit fleet-on; };
-    fleet-verify = call ./verify.nix { inherit fleet-on; };
-    fleet-cleanup = call ./cleanup.nix { inherit fleet-on; };
-    fleet-activate = call ./activate.nix { inherit fleet-on; };
-    fleet-image-identity = call ./image.nix { };
-  };
+  # The steps for machines of one architecture: what they put on a machine and run there (the
+  # installer, Tailcat) is of its architecture, and the rest of this computer's.
+  stepsFor = lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] mkSteps;
+  steps = stepsFor.${system};
+  call = lib.callPackageWith (pkgs // steps);
+  mkSteps =
+    targetSystem:
+    let
+      call = lib.callPackageWith (
+        pkgs
+        // {
+          inherit targetSystem;
+          targetPkgs = pkgsFor targetSystem;
+          installer = installerFor.${targetSystem};
+          installerImage = imageFor.${targetSystem};
+        }
+      );
+    in
+    rec {
+      fleet-connect = call ./connect.nix { };
+      fleet-direct = call ./direct.nix { };
+      fleet-derive = call ./derive.nix { };
+      inherit (call ./on.nix { }) fleet-on fleet-wait;
+      fleet-authkey = call ./authkey.nix { inherit agePlugins; };
+      fleet-session = call ./session.nix { inherit fleet-connect fleet-derive agePlugins; };
+      fleet-provision = call ./provision.nix { inherit fleet-on; };
+      fleet-switch = call ./switch.nix { inherit fleet-on fleet-provision; };
+      fleet-record = call ./record.nix { inherit fleet-on; };
+      fleet-handover = call ./handover.nix { inherit fleet-on; };
+      fleet-verify = call ./verify.nix { inherit fleet-on; };
+      fleet-cleanup = call ./cleanup.nix { inherit fleet-on; };
+      fleet-activate = call ./activate.nix { inherit fleet-on; };
+      fleet-image-identity = call ./image.nix { };
+    };
 
   hosts = lib.genAttrs hostNames (
     name:
     call ./host.nix {
-      inherit name system colmena;
+      inherit name system;
       inherit (machines.${name}) kind rel sealed;
       export = exports.${name};
-      steps = lib.attrValues steps;
+      steps = lib.attrValues stepsFor.${systemOf name};
       config = nixosConfigurations.${name}.config;
       freshLoader = freshConfigs.${name}.fleet.boot.loader;
       hasInstallFacts = hasHostFile name "install.json";
+      hostKey = hostKeyOf name;
     }
   );
+
+  # The SSH host key to expect of a machine reached with plain OpenSSH: the recorded one. Over
+  # the tailnet Tailscale answers, and WireGuard has already proved which machine it is.
+  hostKeyOf =
+    name:
+    if
+      hasHostFile name "identity.json"
+      && !nixosConfigurations.${name}.config.fleet.access.tailscale.enable
+    then
+      (identityOf name).ssh
+    else
+      "";
+
+  # What `fleet deploy` and `fleet status` choose from (select.nix).
+  selectHosts = import ./select.nix {
+    inherit lib;
+    table = map (
+      name:
+      let
+        f = nixosConfigurations.${name}.config.fleet;
+      in
+      {
+        inherit name;
+        inherit (f) tags;
+        user = f.deployUser;
+        state =
+          if machines.${name}.kind == "local" then
+            "no:it is a local machine: once installed it is on its own"
+          else if !isReady name then
+            "no:it is not installed yet"
+          else if !f.access.remote then
+            "no:it has no remote access path (it is operated in person)"
+          else if f.sealed then
+            "sealed"
+          else
+            "open";
+      }
+    ) hostNames;
+  };
+  deploy = call ./deploy.nix { inherit system selectHosts canBuild; };
+  status = call ./status.nix {
+    inherit system selectHosts;
+    addresses = lib.concatMapStringsSep " " (
+      n:
+      let
+        a = nixosConfigurations.${n}.config.fleet.access.address;
+      in
+      lib.optionalString (a != null) "[${n}]=ssh:${a}"
+    ) hostNames;
+    hostKeys = lib.concatMapStringsSep " " (n: "[${n}]=${lib.escapeShellArg (hostKeyOf n)}") hostNames;
+  };
 
   # What `fleet sync` derives per machine, decided by each machine's configuration.
   syncHosts = map (
@@ -86,6 +157,7 @@ let
       pkgs.jq
       pkgs.git
       pkgs.coreutils
+      pkgs.gnugrep
       pkgs.nix
     ]
     ++ agePlugins;
@@ -109,9 +181,12 @@ let
         echo "    ✓ created the fleet seed (secrets/fleet.yaml, admins only)" >&2
       fi
 
+      # Decrypted once for all of them: a hardware key may ask for a touch each time.
+      seedValue=$(sops decrypt --extract '["seed"]' "$seed")
+      fallbacks=()
       while read -r host idgen tcgen region fallback rel; do
         id=$rt/$host; mkdir -p "$id"
-        sops decrypt --extract '["seed"]' "$seed" | fleet-derive "$host" "$idgen" "$tcgen" "$region" "$id"
+        printf '%s' "$seedValue" | fleet-derive "$host" "$idgen" "$tcgen" "$region" "$id"
         pub=$id/ssh_host_ed25519_key.pub
         mkdir -p "$flake/$rel"
         jq -n --arg ssh "$(cut -d' ' -f1-2 "$pub")" --arg age "$(ssh-to-age < "$pub")" \
@@ -120,55 +195,108 @@ let
           cp "$id/identity.json" "$flake/$rel/identity.json"; track "$flake/$rel/identity.json"
           echo "    ✓ recorded $rel/identity.json" >&2
         fi
-        if [ "$fallback" = 1 ]; then
-          [ -f "$common" ] || { echo "fleet: $host has the Tailcat fallback on, but secrets/common.yaml does not exist yet (set-secret creates it)" >&2; exit 1; }
-          jq -c . "$id/tailcat/server.private.json" | jq -Rs . | sops set --value-stdin "$common" "[\"tailcat-key-$host\"]"
-        fi
+        if [ "$fallback" = 1 ]; then fallbacks+=("$host"); fi
       done <<'EOF'
       ${lib.concatStringsSep "\n" syncHosts}
       EOF
 
+      unset seedValue
+
       # Who decrypts what, now that every identity is recorded (Nix declares it).
       nix eval --raw "$flake#legacyPackages.${system}.fleet.sopsConfig" > "$rt/sops.yaml"
-      for f in "$seed" "$common"; do
+      export SOPS_CONFIG=$rt/sops.yaml
+
+      # A break-glass key goes into the machine's own secrets, which no other machine can
+      # decrypt, and out of the common ones, where it used to be. Written only if it changed.
+      for host in "''${fallbacks[@]}"; do
+        own=$flake/secrets/hosts/$host.yaml k="[\"tailcat-key-$host\"]"
+        key=$(jq -c . "$rt/$host/tailcat/server.private.json")
+        if [ ! -f "$own" ]; then
+          mkdir -p "$flake/secrets/hosts"
+          jq -n --arg n "tailcat-key-$host" --arg v "$key" '{($n): $v}' \
+            | sops encrypt --filename-override "$own" --input-type json --output-type yaml /dev/stdin > "$own.new"
+          mv "$own.new" "$own"; track "$own"
+          echo "    ✓ stored $host's break-glass key (secrets/hosts/$host.yaml)" >&2
+        elif [ "$(sops decrypt --extract "$k" "$own" 2>/dev/null)" != "$key" ]; then
+          printf '%s' "$key" | jq -Rs . | sops set --value-stdin "$own" "$k"
+          echo "    ✓ stored $host's break-glass key (secrets/hosts/$host.yaml)" >&2
+        fi
+        if [ -f "$common" ] && grep -q "^tailcat-key-$host:" "$common"; then sops unset "$common" "$k"; fi
+      done
+
+      for f in "$seed" "$flake/secrets/admin.yaml" "$common" "$flake"/secrets/hosts/*.yaml; do
         [ -f "$f" ] || continue
-        if ! out=$(SOPS_CONFIG=$rt/sops.yaml sops updatekeys --yes "$f" 2>&1); then echo "$out" >&2; exit 1; fi
+        # Of a machine that is no longer in the fleet: no rule says who may decrypt it.
+        case $f in
+          "$flake"/secrets/hosts/*)
+            grep -qF "secrets/hosts/$(basename "$f" .yaml)\.yaml" "$rt/sops.yaml" ||
+              { echo "    ! ''${f#"$flake"/} is of no machine in this fleet: delete it" >&2; continue; } ;;
+        esac
+        if ! out=$(sops updatekeys --yes "$f" 2>&1); then echo "$out" >&2; exit 1; fi
         case "$out" in *"synced with new keys"*) echo "    ✓ re-encrypted ''${f#"$flake"/}" >&2 ;; esac
       done
     '';
   };
 
+  # canBuild HOST...: a machine of another architecture needs something that can build for it. Say
+  # so before Nix does, with what to do about it.
+  canBuild = ''
+    canBuild() {
+      local h want file systems=" ${lib.concatMapStringsSep " " (n: "${n}=${systemOf n}") hostNames} "
+      for h; do
+        case "$systems" in
+          *" $h=x86_64-linux "*) want=x86_64-linux ;;
+          *" $h=aarch64-linux "*) want=aarch64-linux ;;
+          *) continue ;;
+        esac
+        [ "$want" != ${system} ] || continue
+        if nix config show extra-platforms 2>/dev/null | tr ' ' '\n' | grep -qx "$want"; then continue; fi
+        file=$(nix config show builders 2>/dev/null)
+        case $file in @*) file=$(cat "''${file#@}" 2>/dev/null || true) ;; esac
+        case $file in *"$want"*) continue ;; esac
+        echo "fleet: $h is $want, and this computer (${system}) cannot build for it. Any of these will do:" >&2
+        echo "  NixOS here:        boot.binfmt.emulatedSystems = [ \"$want\" ];  (most of it is downloaded, not built)" >&2
+        echo "  another Linux:     install qemu-user-static, and extra-platforms = $want in /etc/nix/nix.conf" >&2
+        echo "  a remote builder:  nix.buildMachines (or run fleet on a computer that is $want)" >&2
+        return 1
+      done
+    }
+  '';
+
   dispatcher = writeShellApplication {
     name = "fleet";
     runtimeInputs = [
       pkgs.nix
-      colmena
+      pkgs.coreutils
+      pkgs.gnugrep
     ];
     text = ''
       usage() {
         cat >&2 <<'EOF'
       usage: fleet install   <host> [--via <route>] [--wait <seconds>] [--yes]
              fleet adopt     <host> [--via <route>] [--wait <seconds>] [--yes]
-             fleet deploy    [<host>...] [--via <route>]  (all the installed machines the fleet keeps configuring)
+             fleet deploy    [<host>|@<tag>...] [--canary <host>] [--parallel <n>] [--dry-run]  (all, if none named)
+             fleet status    [<host>|@<tag>...] [--json]  what each machine runs, and whether it answers
              fleet hardware  <host> [--via <route>]   record its hardware again
              fleet fetch     <host> [--via <route>]   copy its own files (/etc/nixos) into the repo
              fleet export    <host> --out <dir>       its /etc/nixos, as install and deploy send it
              fleet image     <host> --out <file>
              fleet connect   <host> [--via <route>] [--user <name>]
              fleet address   <host>
+             fleet rejoin    <host> [--via <route>]   put it back on the tailnet, with a new key
              fleet bootstrap <host>
              fleet sync      (install, adopt and image run it; see the docs for when else)
              fleet [<journey>] [name=value]  guided (docs/reference/fleet-guided.md)
       routes: tailscale:<name>  ssh:[user@]<address>[:port]  tailcat:<address>
       option: --flake <dir> (default: the current directory)
       EOF
-        exit 2
+        exit "''${1:-2}"
       }
       args=()
       while [ $# -gt 0 ]; do
         case "$1" in
-          --flake) FLEET_FLAKE=$(cd "$2" && pwd); shift ;;
-          -h | --help) usage ;;
+          --flake) [ $# -ge 2 ] || usage; FLEET_FLAKE=$(cd "$2" && pwd); shift ;;
+          -h | --help) usage 0 ;;
           *) args+=("$1") ;;
         esac
         shift
@@ -176,49 +304,27 @@ let
       set -- "''${args[@]}"
       export FLEET_FLAKE=''${FLEET_FLAKE:-$PWD}
       # Your age key, where sops looks for it: SOPS_AGE_KEY_FILE, or sops's own default file.
-      if [ -z "''${SOPS_AGE_KEY_FILE:-}''${SOPS_AGE_KEY:-}" ] && [ ! -f "''${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt" ]; then
+      # Only for what decrypts something: status and deploying sealed machines do not (CI).
+      needKey() {
+        [ -z "''${SOPS_AGE_KEY_FILE:-}''${SOPS_AGE_KEY:-}''${SOPS_AGE_KEY_CMD:-}" ] || return 0
+        [ ! -f "''${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt" ] || return 0
         echo "fleet: no age key: set SOPS_AGE_KEY_FILE to your age key file (sops's standard variable)" >&2
         exit 1
-      fi
+      }
+      ${canBuild}
       at="$FLEET_FLAKE#legacyPackages.${system}.fleet"
       case "''${1:-}" in
-        sync) shift; exec nix run "$at.sync" -- "$@" ;;
-        deploy)
-          # Sealed machines all at once (Colmena); the others one by one: each builds itself.
-          # --via ROUTE: how to reach the open machines named (Colmena reaches sealed ones itself).
-          shift
-          sealed=(${toString remoteHosts}) open=(${toString openHosts})
-          names=() pass=()
-          while [ $# -gt 0 ]; do
-            case $1 in
-              --via) [ $# -ge 2 ] || usage; pass+=("$1" "$2"); shift 2 ;;
-              --via=*) pass+=("$1"); shift ;;
-              -*) usage ;;
-              *) IFS=', ' read -ra more <<<"$1"; names+=("''${more[@]}"); shift ;;
-            esac
-          done
-          if [ ''${#names[@]} -eq 0 ]; then on=("''${sealed[@]}" "''${open[@]}"); else on=("''${names[@]}"); fi
-          [ ''${#on[@]} -gt 0 ] || { echo "fleet: no machine to deploy: none is installed yet (or reachable remotely)" >&2; exit 1; }
-          col=() rest=()
-          for h in "''${on[@]}"; do
-            case " ''${sealed[*]} " in *" $h "*) col+=("$h") ;; *) rest+=("$h") ;; esac
-          done
-          if [ ''${#col[@]} -gt 0 ] && [ ''${#pass[@]} -gt 0 ]; then
-            echo "fleet: --via is for open machines; Colmena reaches ''${col[*]} on their own route" >&2
-            exit 1
-          fi
-          if [ ''${#col[@]} -gt 0 ]; then
-            echo "==> Deploying the sealed machines: ''${col[*]}" >&2
-            (cd "$FLEET_FLAKE" && colmena apply --on "$(IFS=,; echo "''${col[*]}")")
-          fi
-          for h in "''${rest[@]}"; do nix run "$at.hosts.\"$h\".deploy" -- "''${pass[@]}"; done ;;
+        sync) shift; needKey; exec nix run "$at.sync" -- "$@" ;;
+        deploy | status) cmd=$1; shift; exec nix run "$at.$cmd" -- "$@" ;;
         export)
           [ $# -ge 2 ] || usage
           host=$2; shift 2
           exec nix run "$at.hosts.\"$host\".export" -- "$@" ;;
-        hardware | fetch | install | adopt | image | connect | address | bootstrap)
+        hardware | fetch | install | adopt | image | connect | address | bootstrap | rejoin)
           [ $# -ge 2 ] || usage
           cmd=$1 host=$2; shift 2
+          needKey
+          case "$cmd" in install | image | adopt) canBuild "$host" ;; esac
           # Sync first: the installer and the USB image embed the encrypted secrets, so a new
           # machine must already be a recipient when they are built (in the next step).
           case "$cmd" in install | adopt | image) nix run "$at.sync" ;; esac
@@ -232,7 +338,10 @@ in
   inherit
     hosts
     sync
+    deploy
+    status
     dispatcher
     steps
+    stepsFor
     ;
 }

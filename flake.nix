@@ -45,6 +45,17 @@
         modules = [ { sops.validateSopsFiles = false; } ]; # its secrets are placeholders
       };
       layout = mkFleet { root = ./tests/layout; };
+      armTest =
+        host:
+        import ./tests/arm.nix {
+          pkgs = nixpkgs.legacyPackages.${host};
+          arm = nixpkgs.legacyPackages.aarch64-linux;
+          fleet = servers;
+        };
+      servers = mkFleet {
+        root = ./tests/servers;
+        modules = [ { sops.validateSopsFiles = false; } ];
+      };
     in
     {
       # mkFleet: a fleet repo's flake. mkMachine: a machine's /etc/nixos (lib/machine.nix).
@@ -56,28 +67,37 @@
       # `nix run github:rezarajan/nixos-fleet-starter` (or `nix run fleet`, with the name in your
       # flake registry): in a fleet repo, that repo's own `fleet`, starting version control
       # first if it has none (Nix needs it); anywhere else, the guide's `new`.
-      packages.${system} = {
-        guide = import ./lib/guide.nix { inherit pkgs; };
-        default = pkgs.writeShellApplication {
-          name = "fleet";
-          runtimeInputs = [
-            pkgs.nix
-            pkgs.coreutils
-          ];
-          text = ''
-            d=$PWD
-            while [ "$d" != / ] && [ ! -f "$d/site.json" ]; do d=$(dirname "$d"); done
-            [ -f "$d/site.json" ] || exec ${guide}/bin/fleet-guide new "$@"
-            cd "$d"
-            [ -e .git ] || [ -d .jj ] || ${guide}/bin/fleet-guide init --yes
-            exec nix run "$d#fleet" -- "$@"
-          '';
+      packages = lib.genAttrs [ system "aarch64-linux" ] (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          guide = import ./lib/guide.nix { inherit pkgs; };
+        in
+        {
+          inherit guide;
+          default = pkgs.writeShellApplication {
+            name = "fleet";
+            runtimeInputs = [
+              pkgs.nix
+              pkgs.coreutils
+            ];
+            text = ''
+              d=$PWD
+              while [ "$d" != / ] && [ ! -f "$d/site.json" ]; do d=$(dirname "$d"); done
+              [ -f "$d/site.json" ] || exec ${guide}/bin/fleet-guide new "$@"
+              cd "$d"
+              [ -e .git ] || [ -d .jj ] || ${guide}/bin/fleet-guide init --yes
+              exec nix run "$d#fleet" -- "$@"
+            '';
+          };
+        }
+      );
+      apps = lib.genAttrs [ system "aarch64-linux" ] (system: {
+        default = {
+          type = "app";
+          program = "${self.packages.${system}.default}/bin/fleet";
         };
-      };
-      apps.${system}.default = {
-        type = "app";
-        program = "${self.packages.${system}.default}/bin/fleet";
-      };
+      });
 
       templates.default = {
         path = ./template;
@@ -192,6 +212,10 @@
             pkgs.runCommand "secrets" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
               diff -u ${./tests/secrets/expected} ${pkgs.writeText "got" got} && touch $out
             '';
+          # `nix fmt` has nothing to change.
+          format = pkgs.runCommand "format" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
+            find ${./.} -name '*.nix' -exec nixfmt --check {} + && touch $out
+          '';
           inherit guide; # builds the app (fleet-tui), whose tests press keys on its forms
           # The layout (tests/layout): sealed and open machines in hosts/managed, one in hosts/local,
           # shared/, and a machine of the first layout (hosts.json) beside them. Each evaluates;
@@ -253,15 +277,162 @@
           # machine and `fleet deploy` give the same result.
           export =
             let
-              same =
-                a: b: a.config.system.build.toplevel.drvPath == b.config.system.build.toplevel.drvPath;
-              onMachine = (self.lib.mkMachine { root = ./tests/layout-export/laptop; }).nixosConfigurations.laptop;
+              same = a: b: a.config.system.build.toplevel.drvPath == b.config.system.build.toplevel.drvPath;
+              onMachine =
+                (self.lib.mkMachine { root = ./tests/layout-export/laptop; }).nixosConfigurations.laptop;
             in
             assert same onMachine layout.nixosConfigurations.laptop;
             pkgs.runCommand "export" { nativeBuildInputs = [ pkgs.diffutils ]; } ''
-              diff -r ${layout.legacyPackages.${system}.fleet.exports.laptop} ${./tests/layout-export/laptop} && touch $out
+              diff -r ${
+                layout.legacyPackages.${system}.fleet.exports.laptop
+              } ${./tests/layout-export/laptop} && touch $out
             '';
 
+          # Servers (tests/servers): a fleet with no Tailscale and no desktop, whose machines share
+          # settings by tag, one of them with a disk layout of its own and a secret of its own.
+          servers =
+            let
+              f = servers;
+              of = name: f.nixosConfigurations.${name}.config;
+              web = of "web-1";
+              db = of "db-1";
+              edge = of "edge-1";
+              fleet = f.legacyPackages.${system}.fleet;
+              undone = mkFleet {
+                root = ./tests/servers;
+                modules = [
+                  (
+                    { config, hostSecretsFile, ... }:
+                    {
+                      sops.validateSopsFiles = false;
+                      sops.secrets = lib.mkIf (config.networking.hostName == "web-1") {
+                        tls-key.sopsFile = hostSecretsFile;
+                      };
+                    }
+                  )
+                ];
+              };
+              names = map lib.getName web.environment.systemPackages;
+            in
+            # A tag's settings win over site.json's, and the machine's own over its tags'.
+            assert web.fleet.sealed && web.fleet.disk.encrypt && !db.fleet.disk.encrypt;
+            assert db.fleet.boot.loader == "systemd-boot" && web.fleet.boot.loader == "limine";
+            # No graphical session, and none of what comes with one.
+            assert !web.services.desktopManager.plasma6.enable && !web.services.pipewire.enable;
+            assert !web.services.avahi.enable && !web.programs.obs-studio.enable;
+            assert !(lib.elem "google-chrome" names) && !(lib.elem "pdfcraft" names);
+            # The disks are the machine's own, and what goes with the standard layout is off.
+            assert
+              lib.attrNames db.disko.devices.disk == [
+                "a"
+                "b"
+              ]
+              && db.boot.swraid.enable;
+            assert db.fileSystems."/".fsType == "ext4" && db.services.snapper.configs == { };
+            # Its own secret comes from its own file, and `fleet secret` does not ask for it.
+            assert
+              toString db.sops.secrets.db-password.sopsFile == toString ./tests/servers/secrets/hosts/db-1.yaml;
+            # What it does ask for: the means to issue edge-1's Tailscale key, as none is stored.
+            assert fleet.secrets == [ "tailscale-oauth-secret" ];
+            assert
+              fleet.ownSecrets == {
+                db-1 = [ "db-password" ];
+              };
+            # A secret declared before it is stored: `fleet secret` asks for it, and the build says so.
+            assert
+              undone.legacyPackages.${system}.fleet.ownSecrets.web-1 == [ "tls-key" ]
+              && lib.any (
+                a: !a.assertion && lib.hasInfix "--host web-1 value tls-key" a.message
+              ) undone.nixosConfigurations.web-1.config.assertions;
+            # The repo's own installer.nix and journeys.txt are taken in.
+            assert lib.hasInfix "fleet-test-installer" f.packages.${system}.installerBoot.buildCommand;
+            assert lib.hasInfix "age1hostdb-1" fleet.sopsConfig;
+            # An ARM machine, desktop included, all the way to its installer and its USB image.
+            assert edge.nixpkgs.hostPlatform.system == "aarch64-linux" && edge.boot.loader.limine.enable;
+            assert edge.services.desktopManager.plasma6.enable;
+            assert !(edge.sops.secrets ? tailscale-auth-key);
+            assert lib.all (p: builtins.isString p.drvPath) [
+              edge.system.build.toplevel
+              fleet.hosts.edge-1.install
+              fleet.hosts.edge-1.finish
+              fleet.hosts.edge-1.image
+              fleet.hosts.edge-1.deploy
+              f.packages.aarch64-linux.installer
+            ];
+            # Where it is, and so its tags, are Colmena's too.
+            assert f.colmenaHive.nodes.web-1.config.deployment.targetHost == "203.0.113.10";
+            assert lib.elem "database" f.colmenaHive.nodes.db-1.config.deployment.tags;
+            pkgs.linkFarm "servers" (
+              f.checks.${system}
+              // {
+                installer = drv "installer" f.packages.${system}.installer;
+                journey = pkgs.runCommand "journey" { nativeBuildInputs = [ f.packages.${system}.fleet ]; } ''
+                  export HOME=$PWD && cp -r ${./tests/servers} repo && chmod -R u+w repo && cd repo
+                  fleet drain host=web-1 --yes | tee log && grep -q "draining web-1" log && touch $out
+                '';
+                disko = drv "disko" db.system.build.diskoScript;
+                install = drv "install" fleet.hosts.db-1.install;
+                finish = drv "finish" fleet.hosts.db-1.finish;
+              }
+            );
+          # `fleet deploy`: which machines it picks, the canary, what a failure stops, and its exit
+          # status (tests/rollout.sh), with programs that stand in for the machines'.
+          rollout =
+            let
+              m = name: state: tags: {
+                inherit name state tags;
+                user = "admin";
+              };
+              deploy = pkgs.callPackage ./lib/fleet/deploy.nix {
+                inherit system;
+                # As if this computer cannot build for $CANNOT_BUILD (lib/fleet/default.nix).
+                canBuild = ''canBuild() { [ "$1" != "''${CANNOT_BUILD:-}" ] || { echo "cannot build for $1" >&2; return 1; }; }'';
+                selectHosts = import ./lib/fleet/select.nix {
+                  inherit lib;
+                  table = [
+                    (m "db" "sealed" [ "db" ])
+                    (m "kiosk" "no:it is a local machine: once installed it is on its own" [ "web" ])
+                    (m "pc" "open" [ ])
+                    (m "web-1" "sealed" [ "web" ])
+                    (m "web-2" "sealed" [ "web" ])
+                    (m "web-3" "sealed" [ "web" ])
+                  ];
+                };
+                # nix build --out-link LINK REF...: a program for each machine, linked as Nix does.
+                nix = pkgs.writeShellScriptBin "nix" ''
+                  link=$3; shift 3
+                  for ref; do
+                    h=''${ref#*.hosts.\"}; h=''${h%%\"*}
+                    how=$(sed -n "s/^$h //p" "$OUTCOMES")
+                    [ "$how" != unbuildable ] || exit 1
+                    mkdir -p "$link-$h/bin"
+                    printf '#!%s\necho %s >>"$RAN"\nexit %s\n' ${pkgs.runtimeShell} "$h" "''${how:-0}" >"$link-$h/bin/fleet-deploy-$h"
+                    chmod +x "$link-$h/bin/fleet-deploy-$h"
+                  done
+                '';
+              };
+            in
+            pkgs.runCommand "rollout" { nativeBuildInputs = [ deploy ]; } ''
+              bash ${./tests/rollout.sh} && touch $out
+            '';
+          # How a machine gets its Tailscale key: issued, or stored (tests/authkey.sh).
+          authkey =
+            pkgs.runCommand "authkey"
+              {
+                nativeBuildInputs = [
+                  (pkgs.callPackage ./lib/fleet/authkey.nix { agePlugins = [ ]; })
+                ]
+                ++ (with pkgs; [
+                  age
+                  jq
+                  python3Minimal
+                  sops
+                ]);
+                FAKE_API = ./tests/authkey-api.py;
+              }
+              ''
+                bash ${./tests/authkey.sh} && touch $out
+              '';
           # Every setting `fleet set` offers, with every value it offers (tests/settings.sh).
           settings =
             pkgs.runCommand "settings"
@@ -332,31 +503,48 @@
       # Before a release (needs KVM, a few minutes): `nix build .#boot-test`. The example
       # fleet's machine, with all its modules, boots: its people exist, SSH answers, and
       # its admin may use sudo. Not in `checks`, which stay offline and fast.
-      legacyPackages.${system}.boot-test =
-        let
-          fleet = example.legacyPackages.${system}.fleet.nixos;
-        in
-        pkgs.testers.runNixOSTest {
-          name = "fleet-boot";
-          node.specialArgs = fleet.specialArgs;
-          node.pkgsReadOnly = false;
-          nodes.pc = {
-            imports = fleet.modules.pc;
-            virtualisation.memorySize = 4096;
+      legacyPackages.aarch64-linux.arm-test = armTest "aarch64-linux";
+      legacyPackages.${system} = {
+        # What goes on an ARM machine, built, and its installer booted, emulated.
+        arm-test = armTest system;
+        boot-test =
+          let
+            fleet = example.legacyPackages.${system}.fleet.nixos;
+          in
+          pkgs.testers.runNixOSTest {
+            name = "fleet-boot";
+            node.specialArgs = fleet.specialArgs;
+            node.pkgsReadOnly = false;
+            nodes.pc = {
+              imports = fleet.modules.pc;
+              virtualisation.memorySize = 4096;
+            };
+            testScript = ''
+              pc.wait_for_unit("multi-user.target")
+              pc.succeed("id admin && id user")
+              pc.wait_for_unit("sshd.service")
+              pc.wait_for_open_port(22)
+              pc.succeed("sudo -l -U admin | grep -q ALL")
+              pc.succeed("test \"$(cat /etc/hostname)\" = pc")
+            '';
           };
-          testScript = ''
-            pc.wait_for_unit("multi-user.target")
-            pc.succeed("id admin && id user")
-            pc.wait_for_unit("sshd.service")
-            pc.wait_for_open_port(22)
-            pc.succeed("sudo -l -U admin | grep -q ALL")
-            pc.succeed("test \"$(cat /etc/hostname)\" = pc")
-          '';
+
+        # A machine joins a tailnet with a key issued for it, and comes back after it was removed.
+        tailscale-test = import ./tests/tailscale-vm.nix {
+          inherit pkgs;
+          inherit (inputs) sops-nix;
         };
+
+        # A deploy between two VMs, and a machine that undoes a bad one by itself.
+        deploy-test = import ./tests/deploy-vm.nix {
+          inherit pkgs;
+          steps = lib.attrValues example.legacyPackages.${system}.fleet.steps;
+        };
+      };
 
       # For working on the template itself.
       devShells.${system}.default = example.devShells.${system}.default;
 
-      formatter.${system} = pkgs.nixfmt;
+      formatter = lib.genAttrs [ system "aarch64-linux" ] (s: nixpkgs.legacyPackages.${s}.nixfmt);
     };
 }

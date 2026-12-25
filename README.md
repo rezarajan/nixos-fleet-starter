@@ -2,8 +2,9 @@
 
 **Your office's workstations, declared in one repo, installed and managed from anywhere.**
 
-KDE Plasma desktops on NixOS, set up and updated entirely over the network. Nobody needs to be at
-the machine, and you don't need to be on its network. Describe your machines and people in a
+KDE Plasma desktops, and servers without one, on NixOS (x86 and ARM), set up and updated
+entirely over the network. Nobody needs to be at the machine, and you don't need to be on its
+network. Describe your machines and people in a
 small private repo, and one command does the rest.
 
 ```bash
@@ -21,6 +22,7 @@ machines, keys or secrets itself. You get updates with `nix flake update`, check
 | --- | --- |
 | **Desktop** | NixOS 26.11 · KDE Plasma 6 (Wayland) · Chrome · office suite (pdfcraft, wordcraft, gridcraft) · OBS · Ghostty |
 | **Reach** | Tailscale, with [Tailcat](https://tailscale.com/blog/tailcat) as a second way in while provisioning. Per machine: Tailscale, OpenSSH, or in-person only |
+| **Deploy** | Tags, a canary first, many machines at once, from your laptop. A machine that a deploy cuts off goes back by itself |
 | **Install** | One command, over the network. Bare metal from a USB stick, or any running Linux. `fleet adopt` takes over a NixOS install and keeps its disk |
 | **Identity** | Every machine's keys derived from one fleet seed: nothing per machine to store or copy |
 | **Disks** | btrfs, hourly snapshots of `/` and `/home`, optional encryption. Limine boot loader by default (systemd-boot or GRUB selectable); UEFI or legacy BIOS |
@@ -65,7 +67,7 @@ You get:
 ```
 flake.nix                      imports this repo as `fleet`; never needs editing
 site.json                      your fleet: time zone, admins, how machines are reached, people
-shared/default.nix             optional: NixOS settings for every machine
+shared/default.nix             your NixOS configuration for every machine
 hosts/
   managed/<name>/              a machine the fleet keeps configuring (fleet deploy)
     host.json                  its settings: "sealed": true or false, disk, access…
@@ -74,9 +76,16 @@ hosts/
     facter.json                its hardware, recorded by fleet (fleet hardware to redo it)
     install.json, identity.json  recorded by fleet at install: leave them
   local/<name>/                a machine installed once, then on its own: the same files
-secrets/                       encrypted secrets (`set-secret` writes them)
+secrets/                       encrypted secrets (`set-secret` writes them), a machine's own in hosts/
+installer.nix                  optional: your additions to the installer (a driver, a static address)
+journeys.txt                   optional: your own commands in guided `fleet`
 secrets/common.yaml.example    what the secrets look like, unencrypted
 ```
+
+**Every change you make goes in these files, never in this repo**, so there is nothing to fork and
+an update cannot conflict with your changes: it only moves `flake.lock`. `fleet set` and
+`fleet secret` change any setting or secret from one place
+([what goes where](docs/reference/fleet-repo.md#where-a-change-goes)).
 
 A machine's folder is shaped like `/etc/nixos`, and is one on the machine itself unless the
 machine is sealed:
@@ -122,7 +131,7 @@ That is the only change: Nix puts the plugin wherever sops runs.
 ### 3. Create the secrets
 
 ```bash
-set-secret value tailscale-auth-key         # Tailscale admin > Settings > Keys: reusable, pre-approved, tagged
+set-secret value tailscale-oauth-secret     # fleet issues each machine's Tailscale key with it (docs/reference/access.md)
 set-secret password alice                   # once per person who logs in with a password
 set-secret value wifi-office                # once per Wi-Fi network in site.json, if any (or: fleet secret)
 ```
@@ -166,6 +175,8 @@ local machine starts with its own `/etc/nixos`, made from its folder.
 
 ```bash
 fleet deploy                       # deploy changes to every installed machine
+fleet deploy @lab --canary lab-01  # those tagged lab, lab-01 first
+fleet status                       # what each machine runs, and whether it answers
 fleet update                       # update everything, check it, then deploy
 fleet connect front-desk           # a shell on a machine
 fleet hardware front-desk          # after a hardware change: record it again
@@ -263,8 +274,11 @@ connection](docs/explanation/remote-provisioning.md).
 > then `nix flake check`, `colmena build` and `nixos-rebuild --target-host`; an open machine
 > installed with its own `/etc/nixos`, rebuilt on itself to the very system the repo builds, a
 > change of its own kept through `fleet deploy`, then `fleet-hardware`, `fleet hardware` and
-> `fleet fetch`, after which the repo, the machine and its running system agree. Real hardware
-> is still to test.
+> `fleet fetch`, after which the repo, the machine and its running system agree. Local
+> VMs also cover the deploy of a sealed machine and its undo, joining a tailnet with an issued key
+> (Headscale in place of Tailscale), and an ARM machine: its system builds, and its USB installer
+> boots, emulated. Still to test: real hardware, a cloud provider, issuing a key with Tailscale's
+> own service, a full install on ARM, and an install with a custom disk layout.
 
 ## Repos from before machine folders
 
@@ -279,7 +293,7 @@ sealed, with a `configuration.nix` each (a `default.nix` is imported by it). Set
 | | |
 | --- | --- |
 | **Tutorial**: learn by doing | [Your first fleet: one VM, installed over Tailscale](docs/tutorials/your-first-fleet.md) |
-| **How-to guides**: get a task done | [Add a machine](docs/how-to/add-a-machine.md) · [Run a sealed fleet](docs/how-to/run-a-sealed-fleet.md) · [Keep open machines](docs/how-to/keep-open-machines.md) · [Install a local machine](docs/how-to/install-a-local-machine.md) · [Install a machine remotely](docs/how-to/install-a-machine.md) · [Install bare metal with a USB stick](docs/how-to/install-bare-metal-with-a-usb-stick.md) · [Adopt an existing NixOS install](docs/how-to/adopt-a-machine.md) · [Reach a machine not on your tailnet](docs/how-to/reach-a-machine-not-on-your-tailnet.md) · [Recover when provisioning stops](docs/how-to/recover-from-a-failed-run.md) · [Day to day](docs/how-to/day-to-day.md) |
+| **How-to guides**: get a task done | [Add a machine](docs/how-to/add-a-machine.md) · [Run a sealed fleet](docs/how-to/run-a-sealed-fleet.md) · [Keep open machines](docs/how-to/keep-open-machines.md) · [Run servers and cloud machines](docs/how-to/run-servers-and-cloud-machines.md) · [Install a local machine](docs/how-to/install-a-local-machine.md) · [Install a machine remotely](docs/how-to/install-a-machine.md) · [Install bare metal with a USB stick](docs/how-to/install-bare-metal-with-a-usb-stick.md) · [Adopt an existing NixOS install](docs/how-to/adopt-a-machine.md) · [Reach a machine not on your tailnet](docs/how-to/reach-a-machine-not-on-your-tailnet.md) · [Recover when provisioning stops](docs/how-to/recover-from-a-failed-run.md) · [Day to day](docs/how-to/day-to-day.md) |
 | **Reference**: look something up | [The `fleet` command](docs/reference/fleet-cli.md) · [Guided `fleet`](docs/reference/fleet-guided.md) · [Access settings](docs/reference/access.md) · [Your fleet repo and its settings](docs/reference/fleet-repo.md) |
 | **Explanation**: understand why | [How machines are kept: sealed, open and local](docs/explanation/how-machines-are-kept.md) · [How remote provisioning keeps its connection](docs/explanation/remote-provisioning.md) · [Security model](docs/explanation/security.md) |
 
@@ -310,6 +324,12 @@ tests/layout/        a repo with every kind of machine: sealed, open, local, and
 tests/layout-export/ an open machine's /etc/nixos, exported from tests/layout
 tests/identity/      the keys a fixed seed derives; every release must derive the same
 tests/secrets/       a fleet whose machines need secrets of their own
+tests/servers/       a fleet of servers: no Tailscale, no desktop, tags, a mirrored disk, a secret of one machine
+tests/rollout.sh     fleet deploy's rollout: which machines, the canary, what a failure stops
+tests/deploy-vm.nix  a deploy between VMs, and a machine that undoes a bad one
+tests/tailscale-vm.nix  a machine joins a tailnet with an issued key, in VMs
+tests/authkey.sh     how a machine gets its Tailscale key, against a stand-in for Tailscale's API
+tests/arm.nix        an ARM machine, built, and its installer booted
 tests/settings.sh    every setting, with every value `fleet set` offers for it
 tests/journeys.sh    the journeys, run as you run them; tests/journeys/expected is what they leave
 tests/terminal.py    guided `fleet set` in a terminal: typing to search, going back, running it
@@ -336,11 +356,28 @@ docs/                tutorials, how-to guides, reference, explanation
 | `journeys-result` | That repo evaluates to a full system |
 | `layout` | `tests/layout`: each kind of machine is read as it says (sealed, open, local, from `hosts.json`), and only the sealed ones are in the Colmena hive |
 | `export` | An open machine's `/etc/nixos` is `tests/layout-export/laptop` file for file, and builds the very system the repo builds for it |
+| `authkey` | A machine gets its own Tailscale key, the fleet's, or one issued with an OAuth client or a trusted issuer's token |
+| `servers` | `tests/servers`: an ARM machine, tags, no desktop, a custom disk layout and a machine's own secret come out as declared |
+| `rollout` | `fleet deploy` picks the machines it should, stops after a bad canary and only then, and ends with the right status |
+| `format` | `nix fmt` has nothing to change |
 | `migrate` | `fleet migrate` turns `tests/fleet` into `tests/migrated`, file for file, and its machine builds the same system |
 
 `nix flake check --no-build` only evaluates them, in seconds.
 
-Before a release, also boot the example machine in a VM (needs KVM, a few minutes):
-`nix build .#boot-test`. It boots `tests/fleet`'s machine with every fleet module, and checks
-that its people exist, SSH answers, and its admin may use sudo. Remote installs and real
-hardware still need a real run: see the status note above.
+Before a release, run these too. They need KVM (the ARM one does not) and a few minutes each:
+
+- `nix build .#deploy-test` deploys between two VMs, and holds a machine to undoing a deploy that
+  cuts it off or fails.
+- `nix build .#tailscale-test` joins a machine to a tailnet (Headscale) with a key issued for it,
+  reboots it, and brings it back after it was removed.
+- `nix build .#arm-test` builds an ARM machine and boots its USB installer,
+  emulated. It needs a computer that
+  [can build for ARM](docs/how-to/run-servers-and-cloud-machines.md#arm-machines).
+- `nix build .#boot-test` boots `tests/fleet`'s machine with every fleet module, and checks that its
+  people exist, SSH answers, and its admin may use sudo.
+
+Remote installs and real hardware still need a real run: see the status note above.
+
+## License
+
+[Apache 2.0](LICENSE): use it, change it and share it freely.

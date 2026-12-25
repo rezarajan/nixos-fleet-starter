@@ -5,6 +5,7 @@
 set -euo pipefail
 fleet-config add-host pc yes open
 fleet-config add-wifi office Office no
+fleet-config apply "machine pc" tags "add server" # which makes the tag a target
 # The settings files (site.json, each machine's host.json): saved, then put back after each change.
 files=(site.json hosts/managed/*/host.json)
 save() { for f in "${files[@]}"; do cp "$f" "$f.orig"; done; }
@@ -22,6 +23,7 @@ typed() {
     sshKeys) echo "ssh-ed25519 AAAAtyped typed" ;;
     secrets.admins) echo "age1typed" ;;
     access.tailcat.allowedClients) echo "nodekey:typed" ;;
+    access.tailscale.tags) echo "tag:typed" ;;
     *) case $2 in int) echo 7 ;; *) echo typed ;; esac ;;
   esac
 }
@@ -33,6 +35,7 @@ check() {
   case $t in
     fleet-wide) file=site.json path='[]' scope=site ;;
     machine\ *) file=hosts/managed/${t#machine }/host.json path='[]' scope=machine ;;
+    tag\ *) file=site.json path="[\"tagged\",\"${t#tag }\"]" scope=tag ;;
     user\ *) file=site.json path="[\"users\",\"${t#user }\"]" scope=user ;;
     wifi\ *) file=site.json path="[\"wifi\",\"${t#wifi }\"]" scope=wifi ;;
   esac
@@ -76,6 +79,8 @@ done < <(fleet-config targets | awk '{ print ($1 == "fleet-wide") ? $1 : $1 " " 
 for bad in "fleet-wide|timeZone|set Mars/Base" "fleet-wide|access.tailcat.region|set 1" \
   "machine pc|disk.encrypt|set maybe" "machine pc|identity.generation|set two" \
   "machine pc|boot.loader|set lilo" "fleet-wide|secrets.admins|add ssh-rsa x" \
+  "machine pc|tags|add not@tag" "tag nobodys|sealed|set true" "tag server|secrets.admins|add age1x" \
+  "tag server|access.tailscale.tags|add server" "machine pc|access.address|set not an address" \
   "user admin|sshKeys|add not-a-key" "fleet-wide|timeZone|unset"; do
   IFS='|' read -r t st action <<<"$bad"
   tested=$((tested + 1))

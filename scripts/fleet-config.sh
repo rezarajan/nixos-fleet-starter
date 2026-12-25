@@ -6,12 +6,13 @@
 #
 #   targets | settings T | values T S      the lists the journeys offer
 #   apply T S ACTION                        change a setting: "set V", "unset", "add V", "remove V"
-#   names machines|users|networks|zones     one name per line
+#   names machines|tags|users|networks|zones     one name per line
 #   add-host, remove-host, add-user, remove-user, add-wifi, remove-wifi, secrets, encrypted
 #   kinds                                   how a machine can be kept (for add)
 #   migrate                                 hosts.json's machines into hosts/managed, sealed
 #
-# T is a target: "fleet-wide", "machine NAME", "user NAME" or "wifi NAME"; S starts with the
+# T is a target: "fleet-wide", "tag NAME" (every machine with it), "machine NAME", "user NAME" or
+# "wifi NAME"; S starts with the
 # setting's name.
 
 SITE=site.json HOSTS=hosts.json # hosts.json: the first layout, read and changed where it is
@@ -58,6 +59,7 @@ gen() {
     @locales) find "$FLEET_LOCALES" -maxdepth 1 -printf '%f\n' | grep -E '^[a-z]{2,3}_[A-Z]{2}$' | sed 's/$/.UTF-8/' ;;
     @layouts) awk '/^! layout/ {on = 1; next} /^!/ {on = 0} on && NF {sub(/^ +/, ""); print}' "$FLEET_XKB" ;;
     @regions) tailcat genkey --region=list 2>&1 ;; # it lists on stderr
+    @tags) names tags ;;
     @admins) jq -r '.users | to_entries[] | select(.value.admin // false) | .key' "$SITE" ;;
     @plugins) tr ' ' '\n' <<<"$FLEET_AGE_PLUGINS" ;;
     *) ;;
@@ -73,6 +75,13 @@ names() {
         for d in hosts/managed/*/host.json hosts/local/*/host.json; do [ ! -e "$d" ] || basename "$(dirname "$d")"; done
       } | grep -vxE 'managed|local' | sort -u ;;
     users) jq -r '.users | keys[]' "$SITE" ;;
+    # Those some machine has, and those with settings.
+    tags)
+      {
+        jq -r '(.tagged // {}) | keys[]' "$SITE"
+        [ ! -f "$HOSTS" ] || jq -r '.[].tags // [] | .[]' "$HOSTS"
+        for d in hosts/managed/*/host.json hosts/local/*/host.json; do [ ! -e "$d" ] || jq -r '.tags // [] | .[]' "$d"; done
+      } | sort -u ;;
     networks) jq -r '(.wifi // {}) | keys[]' "$SITE" ;;
     zones) gen @zones ;;
     *) die "no names for '$1'" ;;
@@ -86,6 +95,9 @@ resolve() {
   name=${name:-}
   case $scope in
     fleet-wide) rs=site file=$SITE base='[]' ;;
+    tag) rs=tag file=$SITE base=$(jq -nc --arg n "$name" '["tagged", $n]')
+      names tags | grep -xF -- "$name" >/dev/null ||
+        die "no machine has the tag '$name': give it to one first (fleet set, machine <name>, tags)" ;;
     machine) rs=machine
       if d=$(hostdir "$name"); then
         file=$d/host.json base='[]'
@@ -175,6 +187,7 @@ cmd=${1:-}
 case $cmd in
   targets)
     echo "fleet-wide    every machine: time zone, access, who may decrypt"
+    names tags | sed 's/^/tag     /'
     names machines | sed 's/^/machine /'
     names users | sed 's/^/user    /'
     names networks | sed 's/^/wifi    /'
@@ -202,6 +215,7 @@ case $cmd in
       list)
         case $allowed in
           @sshkeys) keychoices | grep -v '^none$' ;;
+          @tags) gen @tags | sed 's/^/add /'; echo "add…" ;;
           @*) gen "$allowed" | sed 's/^/add /' ;;
           *) echo "add…" ;;
         esac
@@ -238,11 +252,14 @@ case $cmd in
       esac
       case $allowed in
         @sshkeys) v=$(sshkey "$rest") ;;
+        @tags) [[ $v =~ ^[A-Za-z0-9_-]+$ ]] || die "'$v' is not a tag (letters, digits, - and _)" ;;
         @*) gen "$allowed" | awk '{print $1}' | grep -xF -- "$v" >/dev/null || die "'$v' is not a valid value for $st" ;;
         *) ;;
       esac
       case $st in
         secrets.admins) [[ $v =~ ^age1[a-z0-9]+$ ]] || die "'$v' is not an age recipient (age1...)" ;;
+        access.address) [[ $v =~ ^[A-Za-z0-9.-]+$ ]] || die "'$v' is not a DNS name or IPv4 address" ;;
+        access.tailscale.tags) [[ $v =~ ^tag:[A-Za-z0-9-]+$ ]] || die "'$v' is not a tailnet tag (tag:...)" ;;
         access.tailcat.allowedClients) case $v in nodekey:*) ;; *) die "'$v' is not a Tailcat client key (nodekey:...)" ;; esac ;;
         *) ;;
       esac
@@ -265,6 +282,8 @@ case $cmd in
     if [ "$rs" = machine ]; then
       if [ "$file" = "$HOSTS" ]; then f="$f | .[\$n] |= prune"; else f="$f | prune"; fi
     fi
+    # A tag nothing is set for leaves no trace either.
+    if [ "$rs" = tag ]; then f="$f | .tagged |= prune | if .tagged == {} then del(.tagged) else . end"; fi
     write "$file" "$PRUNE $f" --argjson b "$base" --arg p "$st" --argjson x "$json" --arg n "$name"
     echo "fleet-config: ${rs/site/fleet-wide} ${name:+$name }$st: $3" >&2
     ;;
@@ -300,6 +319,7 @@ case $cmd in
     if legacy "$n"; then write "$HOSTS" 'del(.[$n])' --arg n "$n"; fi
     rm -rf "hosts/managed/$n" "hosts/local/$n" "hosts/$n"
     drop_secret "tailcat-key-$n"
+    rm -f "secrets/hosts/$n.yaml"
     ;;
 
   migrate) # the first layout (hosts.json, hosts/<name>/) into hosts/managed/<name>/, sealed as before
@@ -364,11 +384,25 @@ case $cmd in
     drop_secret "wifi-$n"
     ;;
 
-  secrets) # the secrets this fleet needs (what its machines declare), and whether each is stored
+  secrets) # the secrets this fleet needs (what its machines declare), and whether each is stored:
+    # <name>, or <machine>:<name> for a machine's own. Then those you may store, but need not.
     system=$(nix eval --impure --raw --expr builtins.currentSystem)
-    nix eval --json ".#legacyPackages.$system.fleet.secrets" | jq -r '.[]' | while read -r k; do
-      if [ -f secrets/common.yaml ] && sops decrypt --extract "[\"$k\"]" secrets/common.yaml >/dev/null 2>&1; then s=stored; else s=MISSING; fi
-      printf '%-34s [%s]\n' "$k" "$s"
+    all=$(nix eval --json ".#legacyPackages.$system.fleet" --apply 'f: { inherit (f) secrets ownSecrets; tailnet = builtins.filter (n: f.facts.${n}.tailscale) (builtins.attrNames f.facts); }')
+    state() { # FILE NAME WHEN-NOT-STORED: sops leaves the names readable, so this needs no key
+      if [ -f "$1" ] && grep -q "^$2:" "$1"; then echo stored; else echo "$3"; fi
+    }
+    line() { printf '%-34s [%s]\n' "$1" "$2"; }
+    jq -r '.secrets[]' <<<"$all" | while read -r k; do
+      f=secrets/common.yaml
+      [ "$k" != tailscale-oauth-secret ] || f=secrets/admin.yaml
+      line "$k" "$(state "$f" "$k" MISSING)"
+    done
+    jq -r '.ownSecrets | to_entries[] | .key as $h | .value[] | "\($h) \(.)"' <<<"$all" | while read -r h k; do
+      line "$h:$k" "$(state "secrets/hosts/$h.yaml" "$k" MISSING)"
+    done
+    # A machine may have a Tailscale key of its own, instead of one fleet has issued.
+    jq -r '(.ownSecrets) as $o | .tailnet[] | select(($o[.] // []) | index("tailscale-auth-key") | not)' <<<"$all" | while read -r h; do
+      line "$h:tailscale-auth-key" "$(state "secrets/hosts/$h.yaml" tailscale-auth-key optional)"
     done
     ;;
 

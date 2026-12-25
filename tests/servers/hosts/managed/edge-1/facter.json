@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "system": "aarch64-linux",
+  "virtualisation": "none",
+  "uefi": { "supported": true },
+  "hardware": {
+    "cpu": [ { "architecture": "aarch64", "vendor_name": "ARM Limited" } ],
+    "disk": [
+      {
+        "sysfs_device_link": "/devices/platform/soc/nvme",
+        "unix_device_names": [ "/dev/disk/by-id/nvme-Example_SSD_456", "/dev/nvme0n1" ],
+        "resources": [ { "type": "size", "unit": "sectors", "value_1": 1000215216, "value_2": 512 } ]
+      }
+    ]
+  }
+}

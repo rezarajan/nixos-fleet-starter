@@ -1,6 +1,6 @@
 # How this machine is reached once it is provisioned.
 #
-#   access.tailscale   tailnet + Tailscale SSH. Rejoins with the fleet auth key if it is ever
+#   access.tailscale   tailnet + Tailscale SSH. Joins with a key issued for it, or a stored one (tailscale.nix), if it is ever
 #                      logged out. The normal remote path.
 #   access.ssh         OpenSSH, keys only (users' sshKeys). On the tailnet only, unless lan.
 #   neither            in-person only: nothing listens for remote logins.
@@ -19,10 +19,12 @@
   config,
   lib,
   pkgs,
+  hostSecretsFile,
   ...
 }:
 let
   cfg = config.fleet.access;
+  stored = import ../lib/stored.nix { inherit lib; };
 
   provisionDir = "/var/lib/fleet-provision/tailcat";
   fallbackSecret = "tailcat-key-${config.networking.hostName}";
@@ -104,6 +106,9 @@ in
       sops.secrets.${fallbackSecret} = {
         # tailcat wants a *.private.json path.
         path = "/run/fleet-tailcat/fallback.private.json";
+        # In the machine's own secrets, which no other machine can decrypt (`fleet sync` puts it
+        # there). A repo not synced since that began still has it in the common ones.
+        sopsFile = lib.mkIf (stored hostSecretsFile fallbackSecret) hostSecretsFile;
       };
 
       systemd.services.fleet-tailcat-fallback = {

@@ -30,7 +30,7 @@ installs, `c` connects, `d` deploys, `s` changes a setting and `x` removes the o
 1. **The form.** It asks for the answers it does not have yet, on one form: enter goes on,
    shift+tab goes back to any earlier answer, and a list made from an earlier answer is made
    again when that answer changes. Lists are searched by typing. esc leaves; nothing has run.
-2. **Secrets on the form.** Passwords, the Tailscale key, Wi-Fi passphrases and an encrypted
+2. **Secrets on the form.** Passwords, the Tailscale OAuth client, Wi-Fi passphrases and an encrypted
    machine's disk passphrase are asked on the same form, hidden, a password twice. A typo is
    caught at once, and shift+tab goes back to fix it. They are never saved: for the run they
    are files in a private directory on tmpfs (`$FLEET_SECRETS`, mode 600), deleted when the
@@ -77,9 +77,10 @@ is, and secrets are typed (or piped) where the step asks for them, as `set-secre
 | `deploy` | `fleet deploy`, for the machines you name, or all |
 | `hardware`, `fetch` | `fleet hardware` and `fleet fetch` for one machine |
 | `migrate` | `fleet migrate`, after you confirm, then `nix flake check` |
-| `set` | Changes any setting: fleet-wide, of one machine, person or Wi-Fi network. Pick the target, the setting, then a valid value from a list (`true`/`false`, the boot loaders, time zones, ...), or `add…`/`remove` for lists, or `unset` for the default |
+| `set` | Changes any setting: fleet-wide, of a tag, one machine, person or Wi-Fi network. Pick the target, the setting, then a valid value from a list (`true`/`false`, the boot loaders, time zones, ...), or `add…`/`remove` for lists, or `unset` for the default |
 | `user-add`, `user-remove`, `wifi-add`, `wifi-remove` | People and Wi-Fi networks, with their passwords and passphrases |
-| `secret` | Stores any secret the fleet needs (lists which are missing) |
+| `secret` | Stores any secret the fleet or one machine needs (lists which are missing; `<machine>:<name>` is that machine's own) |
+| `status` | `fleet status`, for the machines or tags you name, or all |
 | `install`, `usb`, `reach`, `adopt` | Puts it on the hardware. `usb` writes the stick for you (through `sudo`) |
 | `image` | Writes a machine's USB installer image to a file you choose, to write to a stick yourself (or on another computer). Refuses a place inside the fleet repo: the image holds the machine's keys |
 | `deploy`, `connect` | Day to day |
@@ -88,7 +89,8 @@ is, and secrets are typed (or piped) where the step asks for them, as `set-secre
 Each journey is a few lines in [`scripts/journeys.txt`](../../scripts/journeys.txt): its
 questions (typed, a list, a searchable list, or a secret), then its steps, each a title and
 one shell line (or `note:`, `you:`, `tty:`, `sudo`). Its header explains the syntax. Read it
-to see exactly what a journey runs, or add your own.
+to see exactly what a journey runs. Your own go in a `journeys.txt` in your fleet repo, in the same
+syntax: they show up after these.
 
 Each journey keeps its own answers, so one journey's answers never turn up in another's form.
 A journey marked `! once` forgets its answers when done, so the next run asks again. The

@@ -1,0 +1,5 @@
+### Ours
+
+## drain | Take a web server out of the load balancer
+? host | Machine | filter fleet-config names machines
+Drain $host | echo "draining $host"

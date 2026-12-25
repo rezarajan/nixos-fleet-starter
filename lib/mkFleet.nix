@@ -11,7 +11,8 @@
 #     configuration.nix       its own NixOS module (and hardware-configuration.nix, and any file they import)
 #     facter.json install.json identity.json   what `fleet` recorded about it
 #   shared/default.nix        NixOS modules for every machine (optional)
-#   secrets/common.yaml       the secrets, encrypted with sops
+#   secrets/common.yaml       the secrets every machine shares, encrypted with sops
+#   secrets/hosts/<name>.yaml a machine's own secrets, which only it (and the admins) can decrypt
 #
 # The first layout is read too, unchanged: hosts.json (name -> its settings) and hosts/<name>/
 # (what fleet recorded, and an optional default.nix). Its machines are managed and sealed.
@@ -50,6 +51,29 @@ let
       ];
     }).config.fleet;
 
+  # A tag's settings, checked by themselves (a machine applies them in lib/machine.nix).
+  tagSettings =
+    tag:
+    let
+      f =
+        (lib.evalModules {
+          modules = [
+            ../modules/options.nix
+            (nixpkgs + "/nixos/modules/misc/assertions.nix")
+            siteModule
+            {
+              _file = "${toString root}/site.json (tagged.${tag})";
+              fleet = lib.mkOverride 900 site.tagged.${tag};
+            }
+          ];
+        }).config.fleet;
+    in
+    # What the hardware report decides needs a machine.
+    removeAttrs f [ "disk" ]
+    // {
+      disk = removeAttrs f.disk [ "bootMode" ];
+    };
+
   # The machines: kind (managed, local, or legacy: the first layout), where its folder is
   # (rel: from the repo's root), its settings, and its NixOS module.
   subdirs =
@@ -63,15 +87,26 @@ let
   legacyNames = lib.unique (
     builtins.attrNames legacy
     ++ lib.filter (
-      n: !(lib.elem n [ "managed" "local" ]) && builtins.pathExists (hostsDir + "/${n}/default.nix")
+      n:
+      !(lib.elem n [
+        "managed"
+        "local"
+      ])
+      && builtins.pathExists (hostsDir + "/${n}/default.nix")
     ) (subdirs hostsDir)
   );
   ofKind =
     kind:
-    map (name: {
-      inherit name kind;
-      rel = "hosts/${kind}/${name}";
-    }) (lib.filter (n: builtins.pathExists (hostsDir + "/${kind}/${n}/host.json")) (subdirs (hostsDir + "/${kind}")));
+    map
+      (name: {
+        inherit name kind;
+        rel = "hosts/${kind}/${name}";
+      })
+      (
+        lib.filter (n: builtins.pathExists (hostsDir + "/${kind}/${n}/host.json")) (
+          subdirs (hostsDir + "/${kind}")
+        )
+      );
   found =
     map (name: {
       inherit name;
@@ -90,7 +125,8 @@ let
         m
         // {
           inherit dir;
-          settings = if m.kind == "legacy" then legacy.${m.name} or { } else lib.importJSON (dir + "/host.json");
+          settings =
+            if m.kind == "legacy" then legacy.${m.name} or { } else lib.importJSON (dir + "/host.json");
           hostFile = if m.kind == "legacy" then legacyFile else dir + "/host.json";
           configuration =
             if m.kind == "legacy" then
@@ -106,7 +142,9 @@ let
       all = map (m: m.name) found;
       twice = lib.filter (n: lib.count (x: x == n) all > 1) (lib.unique all);
     in
-    assert lib.assertMsg (twice == [ ]) "a machine is in two places (hosts/managed, hosts/local, hosts.json): ${toString twice}";
+    assert lib.assertMsg (
+      twice == [ ]
+    ) "a machine is in two places (hosts/managed, hosts/local, hosts.json): ${toString twice}";
     lib.attrNames info;
 
   hostFile = name: file: info.${name}.dir + "/${file}";
@@ -128,6 +166,20 @@ let
   systemsOf = name: if declared name != null then [ (declared name) ] else systems;
 
   specialArgs = { inherit secretsFile; };
+  stored = import ./stored.nix { inherit lib; };
+  # secretsIn OWN NAME: the secrets a machine declares in its own file, or in the common one.
+  secretsIn =
+    own: name:
+    lib.attrNames (
+      lib.filterAttrs (
+        n: s:
+        !lib.hasPrefix "tailcat-key-" n
+        &&
+          # Without a common file yet, a secret that names no file has none.
+          ((builtins.tryEval (toString s.sopsFile)).value == toString (hostSecretsOf name)) == own
+      ) configurations.${name}.config.sops.secrets
+    );
+  hostSecretsOf = name: root + "/secrets/hosts/${name}.yaml"; # it may not exist yet
 
   # A machine's modules: the very ones its /etc/nixos builds with (lib/machine.nix), then the
   # `modules` given to mkFleet (which /etc/nixos does not get: use shared/ for those).
@@ -146,6 +198,7 @@ let
       install = opt (hostFile name "install.json");
       facter = opt (hostFile name "facter.json");
       shared = opt (root + "/shared");
+      hostSecrets = hostSecretsOf name;
     }
     ++ modules;
 
@@ -163,14 +216,14 @@ let
   configurations = lib.genAttrs hostNames (name: configFor name (systemOf name) true);
   nixosConfigurations = lib.genAttrs readyNames (name: configurations.${name});
 
-  # Machines with no remote access path are operated in person; nothing deploys them. Colmena
-  # deploys the sealed ones; `fleet deploy` sends the others their part of /etc/nixos.
+  # Machines with no remote access path are operated in person; nothing deploys them. `fleet
+  # deploy` sends the sealed ones their system (they are a Colmena hive too), and the others
+  # their part of /etc/nixos.
   sealed = name: configurations.${name}.config.fleet.sealed;
   deployable = lib.filter (
     name: info.${name}.kind != "local" && configurations.${name}.config.fleet.access.remote
   ) readyNames;
   remoteHosts = lib.filter sealed deployable;
-  openHosts = lib.filter (name: !sealed name) deployable;
 
   # A machine's /etc/nixos: its flake (the fleet repo's inputs, as locked), the fleet's part
   # (fleet/), and its own files (everything else in its folder). lib/machine.nix builds it.
@@ -184,7 +237,9 @@ let
         rootInputs = lock.nodes.${lock.root}.inputs;
         follows = l: ''"${lib.concatStringsSep "/" l}"'';
       in
-      assert lib.assertMsg (rootInputs ? fleet) "flake.nix: the fleet template must be the input named fleet";
+      assert lib.assertMsg (
+        rootInputs ? fleet
+      ) "flake.nix: the fleet template must be the input named fleet";
       lib.concatLists (
         lib.mapAttrsToList (
           n: ref:
@@ -216,26 +271,50 @@ let
     fleet template's lib/machine.nix.
   '';
 
-  # One kexec installer for the whole fleet (x86_64: kexec and the USB image's boot files are).
+  # Whether any machine may be on the tailnet, from the settings files alone (evaluating every
+  # machine for this would slow down each install): a fleet with none needs no auth key.
+  usesTailscale =
+    let
+      on = s: s.access.tailscale.enable or false;
+    in
+    site.access.tailscale.enable
+    || lib.any on (lib.attrValues site.tagged)
+    || lib.any (i: on i.settings) (lib.attrValues info);
+
+  # One kexec installer for the whole fleet, for each architecture.
   # It carries each machine's identity across kexec at run time, so it holds nothing
   # machine-specific (see installer/).
-  installerSystem = lib.nixosSystem {
-    system = "x86_64-linux";
-    inherit specialArgs;
-    modules = [
-      ../modules/options.nix
-      siteModule # the fleet's Wi-Fi networks
-      inputs.nixos-images.nixosModules.kexec-installer
-      inputs.nixos-images.nixosModules.noninteractive
-      inputs.sops-nix.nixosModules.sops
-      ../installer
-      { _module.args.kexecRunSrc = inputs.nixos-images + "/nix/kexec-installer/kexec-run.sh"; }
-    ];
-  };
+  targets = [
+    "x86_64-linux"
+    "aarch64-linux"
+  ];
+  installerSystem = lib.genAttrs targets (
+    target:
+    lib.nixosSystem {
+      system = target;
+      inherit specialArgs;
+      modules = [
+        ../modules/options.nix
+        siteModule # the fleet's Wi-Fi networks
+        inputs.nixos-images.nixosModules.kexec-installer
+        inputs.nixos-images.nixosModules.noninteractive
+        inputs.sops-nix.nixosModules.sops
+        ../installer
+        (if builtins.pathExists (root + "/installer.nix") then root + "/installer.nix" else { }) # the fleet's own additions
+        {
+          _module.args = {
+            kexecRunSrc = inputs.nixos-images + "/nix/kexec-installer/kexec-run.sh";
+            inherit usesTailscale;
+            storedAuthKey = stored secretsFile "tailscale-auth-key";
+          };
+        }
+      ];
+    }
+  );
   # Reached by kexec from a running system...
-  installer = installerSystem.config.system.build.kexecInstallerTarball;
+  installerFor = lib.mapAttrs (_: i: i.config.system.build.kexecInstallerTarball) installerSystem;
   # ...or booted from a USB stick (`fleet image`): the very same kernel and initrd.
-  installerBoot = installerSystem.config.system.build.fleetBoot;
+  installerBootFor = lib.mapAttrs (_: i: i.config.system.build.fleetBoot) installerSystem;
 
   admins = site.secrets.admins;
   identityOf = name: lib.importJSON (hostFile name "identity.json");
@@ -243,24 +322,35 @@ let
     inherit name;
     inherit (identityOf name) age;
   }) (lib.filter (name: hasHostFile name "identity.json") hostNames);
+  ageLine = r: "          - ${r}";
   sopsConfig = lib.concatStringsSep "\n" (
     [
       "# From site.json (secrets.admins) and hosts/*/identity.json, by mkFleet. sops reads it via SOPS_CONFIG."
       "creation_rules:"
-      "  # The fleet seed: admins only. Machines never get it."
-      "  - path_regex: secrets/fleet\\.yaml$"
+      "  # The fleet seed, and what issues Tailscale keys: admins only. Machines never get them."
+      "  - path_regex: secrets/(fleet|admin)\\.yaml$"
       "    key_groups:"
       "      - age:"
     ]
-    ++ map (a: "          - ${a}") admins
+    ++ map ageLine admins
+    # A machine's own secrets: admins and that machine.
+    ++ lib.concatMap (
+      name:
+      [
+        "  - path_regex: secrets/hosts/${name}\\.yaml$"
+        "    key_groups:"
+        "      - age:"
+      ]
+      ++ map ageLine (admins ++ map (h: h.age) (lib.filter (h: h.name == name) hostRecipients))
+    ) hostNames
     ++ [
       "  # Everything else: admins and every machine."
       "  - path_regex: secrets/[^/]+\\.yaml$"
       "    key_groups:"
       "      - age:"
     ]
-    ++ map (a: "          - ${a}") admins
-    ++ map (h: "          - ${h.age} # ${h.name}") hostRecipients
+    ++ map ageLine admins
+    ++ map (h: ageLine "${h.age} # ${h.name}") hostRecipients
     ++ [ "" ]
   );
 
@@ -273,7 +363,13 @@ let
       # legacyPackages, not `import nixpkgs {}`: keeps the flake's version info (26.11.<date>),
       # the same as nixosConfigurations use.
       pkgs = nixpkgs.legacyPackages.${system};
-      installerImage = pkgs.callPackage ../installer/image.nix { inherit installerBoot; };
+      imageFor = lib.mapAttrs (
+        target: installerBoot:
+        pkgs.callPackage ../installer/image.nix {
+          inherit installerBoot;
+          targetPkgs = nixpkgs.legacyPackages.${target};
+        }
+      ) installerBootFor;
 
       # Bring your own key: the age plugins your key needs (`age-plugin-<name>`), wherever sops runs.
       agePlugins = map (
@@ -317,6 +413,7 @@ let
             + copy (i.dir + "/install.json") "fleet/install.json"
             + copy (i.dir + "/identity.json") "fleet/identity.json"
             + copy secretsFile "fleet/common.yaml"
+            + copy (root + "/secrets/hosts/${name}.yaml") "fleet/secrets.yaml"
             + copy (root + "/shared") "fleet/shared"
           )
       );
@@ -330,16 +427,17 @@ let
           hostNames
           hasHostFile
           admins
-          installer
-          installerImage
+          installerFor
+          imageFor
+          systemOf
           ;
+        pkgsFor = target: nixpkgs.legacyPackages.${target};
         inherit sopsConfigFile agePlugins exports;
-        colmena = colmena.packages.${system}.colmena;
         machines = lib.mapAttrs (name: i: {
           inherit (i) kind rel;
           sealed = sealed name;
         }) info;
-        inherit remoteHosts openHosts;
+        inherit isReady identityOf;
         nixosConfigurations = configurations;
         # Each machine as a fresh install would see it (without its recorded install facts):
         # a reinstall gets the configured boot loader, not the one recorded last time.
@@ -348,8 +446,20 @@ let
 
       setSecret = pkgs.callPackage ./set-secret.nix { inherit agePlugins sopsConfigFile; };
 
+      # The journeys, and after them the fleet's own (journeys.txt in its repo).
+      journeys =
+        let
+          own = root + "/journeys.txt";
+        in
+        if builtins.pathExists own then
+          pkgs.writeText "journeys.txt" (
+            builtins.readFile ../scripts/journeys.txt + "\n" + builtins.readFile own
+          )
+        else
+          ../scripts/journeys.txt;
+
       fleetGuide = import ./guide.nix {
-        inherit pkgs;
+        inherit pkgs journeys;
         tools = [
           fleetCommand.dispatcher
           setSecret
@@ -359,14 +469,23 @@ let
       };
 
       # `fleet`: guided with no command, or a journey without a host (`fleet install`,
-      # `fleet add host=x`); otherwise the command above, exactly as before.
+      # `fleet add host=x`); otherwise the command above. `fleet status` and, without a
+      # terminal (CI), `fleet deploy` mean every machine, so they need no guiding.
       fleetCli = pkgs.writeShellApplication {
         name = "fleet";
         runtimeInputs = [ pkgs.gnugrep ];
         text = ''
-          if [ $# -eq 0 ] || { grep -q "^## $1 " ${../scripts/journeys.txt} && case "''${2:-}" in "" | -* | *=*) true ;; *) false ;; esac; }; then
-            exec ${fleetGuide}/bin/fleet-guide "$@"
-          fi
+          guided() {
+            [ $# -gt 0 ] || return 0
+            grep -q "^## $1 " ${journeys} || return 1
+            case "$1 ''${2:-}" in
+              "status ") return 1 ;;
+              "deploy ") [ -t 0 ] && [ -t 2 ] ;;
+              "$1 " | *" --yes" | *" --fresh" | *" -h" | *" --help" | *=*) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          if guided "$@"; then exec ${fleetGuide}/bin/fleet-guide "$@"; fi
           exec ${fleetCommand.dispatcher}/bin/fleet "$@"
         '';
       };
@@ -389,7 +508,8 @@ let
         ) (lib.filterAttrs (name: _: system == systemOf name) machines)
         // {
           settings = builtins.deepSeq (lib.mapAttrs (_: c: c.config.fleet) configurations) (
-            pkgs.writeText "settings" "ok"
+            # The tags' settings too, those of a tag no machine has yet included.
+            builtins.deepSeq (map tagSettings (lib.attrNames site.tagged)) (pkgs.writeText "settings" "ok")
           );
         };
     in
@@ -408,14 +528,27 @@ let
         ) hostNames) "a machine cannot be named fleet, set-secret or installer*: they are packages too";
         lib.mapAttrs (_: m: m.config.system.build.toplevel) machines
         // {
-          inherit installer installerBoot installerImage;
+          installer = installerFor.${system};
+          installerBoot = installerBootFor.${system};
+          installerImage = imageFor.${system};
           fleet = fleetCli;
           set-secret = setSecret;
         };
       # `nix run .#fleet.hosts.<host>.install` and friends; `fleet` dispatches to these.
       # sopsConfig: who decrypts what, read again by `fleet sync` after it records an identity.
       legacyPackages.fleet = {
-        inherit (fleetCommand) hosts sync steps;
+        inherit (fleetCommand)
+          hosts
+          sync
+          deploy
+          status
+          steps
+          stepsFor
+          ;
+        # The system the repo builds for each installed machine: what `fleet status` compares.
+        systems = lib.genAttrs readyNames (
+          name: configurations.${name}.config.system.build.toplevel.outPath
+        );
         inherit sopsConfig exports;
         # Each machine's NixOS modules and their arguments, as nixosConfigurations uses them:
         # for a NixOS test of a machine (the template's boot test).
@@ -432,7 +565,7 @@ let
           in
           {
             inherit (info.${name}) kind rel;
-            sealed = f.sealed;
+            inherit (f) sealed tags;
             system = systemOf name;
             ready = isReady name;
             installed = hasHostFile name "install.json";
@@ -447,12 +580,21 @@ let
             fallback = f.access.tailcat.fallback;
           }
         ) configurations;
-        # The secrets the machines need (fleet writes the tailcat-key-* ones itself).
+        # The secrets the machines declare, by name (fleet writes the tailcat-key-* ones itself):
+        # those in the common file, and what issues the Tailscale keys if some machine has none
+        # stored (secrets/admin.yaml)...
         secrets = lib.sort lib.lessThan (
-          lib.filter (n: !lib.hasPrefix "tailcat-key-" n) (
-            lib.unique (lib.concatMap (c: lib.attrNames c.config.sops.secrets) (lib.attrValues configurations))
+          lib.unique (
+            lib.optional (lib.any (
+              name:
+              configurations.${name}.config.fleet.access.tailscale.enable
+              && !(stored secretsFile "tailscale-auth-key" || stored (hostSecretsOf name) "tailscale-auth-key")
+            ) hostNames) "tailscale-oauth-secret"
+            ++ lib.concatMap (secretsIn false) hostNames
           )
         );
+        # ...and each machine's own (secrets/hosts/<name>.yaml).
+        ownSecrets = lib.filterAttrs (_: l: l != [ ]) (lib.genAttrs hostNames (secretsIn true));
       };
       # `nix run .#fleet`, or just `nix run` in the fleet repo.
       apps = rec {
@@ -506,9 +648,13 @@ in
     // lib.genAttrs remoteHosts (name: {
       imports = modulesFor name;
       # The host name is its Tailscale MagicDNS name, so this works from anywhere.
-      deployment.targetHost = name;
+      deployment.targetHost =
+        let
+          a = nixosConfigurations.${name}.config.fleet.access.address;
+        in
+        if a == null then name else a;
       deployment.targetUser = nixosConfigurations.${name}.config.fleet.deployUser;
-      deployment.tags = [ "workstations" ];
+      deployment.tags = [ "workstations" ] ++ nixosConfigurations.${name}.config.fleet.tags;
     })
   );
 
