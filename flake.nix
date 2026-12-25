@@ -316,11 +316,17 @@
             in
             # A tag's settings win over site.json's, and the machine's own over its tags'.
             assert web.fleet.sealed && web.fleet.disk.encrypt && !db.fleet.disk.encrypt;
-            assert db.fleet.boot.loader == "systemd-boot" && web.fleet.boot.loader == "limine";
+            assert db.fleet.disk.layout == "custom" && web.fleet.disk.layout == "standard";
             # No graphical session, and none of what comes with one.
             assert !web.services.desktopManager.plasma6.enable && !web.services.pipewire.enable;
             assert !web.services.avahi.enable && !web.programs.obs-studio.enable;
             assert !(lib.elem "google-chrome" names) && !(lib.elem "pdfcraft" names);
+            # A mirrored /boot with a loader that does not install there is refused before the install.
+            assert lib.any (a: !a.assertion && lib.hasInfix "/boot is on a mirror" a.message)
+              (servers.nixosConfigurations.db-1.extendModules {
+                modules = [ { fleet.boot.loader = lib.mkForce "systemd-boot"; } ];
+              }).config.assertions;
+            assert lib.all (a: a.assertion || !lib.hasInfix "mirror" a.message) db.assertions;
             # The disks are the machine's own, and what goes with the standard layout is off.
             assert
               lib.attrNames db.disko.devices.disk == [
@@ -528,6 +534,26 @@
               pc.succeed("test \"$(cat /etc/hostname)\" = pc")
             '';
           };
+
+        # A machine with a disk layout of its own (tests/servers' db-1, two mirrored disks): its
+        # disks partitioned, the system installed on them, and booted from them.
+        install-test =
+          (servers.nixosConfigurations.db-1.extendModules {
+            modules = [
+              {
+                disko.tests.extraConfig.sops.secrets = lib.mkForce { }; # placeholders: nothing to decrypt
+                disko.tests.extraChecks = ''
+                  machine.wait_for_unit("multi-user.target")
+                  machine.succeed("test $(cat /etc/hostname) = db-1")
+                  machine.succeed("findmnt -no SOURCE,FSTYPE / | grep -E '^/dev/md.* ext4'")
+                  machine.succeed("findmnt -no SOURCE,FSTYPE /boot | grep -E '^/dev/md.* vfat'")
+                  machine.succeed("test $(grep -c 'UU' /proc/mdstat) = 2") # both mirrors whole
+                  machine.wait_for_unit("sshd.service")
+                  machine.succeed("systemctl is-active postgresql.service")
+                '';
+              }
+            ];
+          }).config.system.build.installTest;
 
         # A machine joins a tailnet with a key issued for it, and comes back after it was removed.
         tailscale-test = import ./tests/tailscale-vm.nix {

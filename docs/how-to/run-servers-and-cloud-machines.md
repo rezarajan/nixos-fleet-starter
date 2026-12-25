@@ -120,6 +120,8 @@ The standard layout is one disk with btrfs. For anything else, set
 and partitions them all. What changes:
 
 - You choose the file systems, `/boot` included. Limine and systemd-boot need a FAT `/boot`.
+- `/boot` on a mirror needs the default loader, Limine, and
+  `boot.loader.efi.canTouchEfiVariables = false`, so that either disk boots alone.
 - There are no snapshots, and no scrub unless you turn one on.
 - With `disk.encrypt` on, `fleet install` asks for the passphrase and leaves it in
   `/tmp/luks-passphrase` for your layout to use (`passwordFile`).

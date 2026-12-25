@@ -29,12 +29,17 @@ in
             message = "boot.loader = \"systemd-boot\" needs UEFI, but this machine boots with legacy BIOS. Use \"limine\" or \"grub\".";
           }
           {
+            assertion =
+              cfg.loader != "systemd-boot" || !lib.hasPrefix "/dev/md" (config.fileSystems."/boot".device or "");
+            message = "/boot is on a mirror (mdadm), where systemd-boot does not install. Use boot.loader = \"limine\", with boot.loader.efi.canTouchEfiVariables = false in its configuration.nix.";
+          }
+          {
             assertion = uefi || pkgs.stdenv.hostPlatform.isx86;
             message = "disk.bootMode is \"bios\", which only x86 machines have: an ARM machine boots with UEFI.";
           }
         ];
         # The boot menu is the "undo button": keep the last 10 generations.
-        boot.loader.efi.canTouchEfiVariables = lib.mkIf uefi true;
+        boot.loader.efi.canTouchEfiVariables = lib.mkIf uefi (lib.mkDefault true);
       }
 
       (lib.mkIf (cfg.loader == "limine") {

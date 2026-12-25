@@ -15,8 +15,7 @@
       "disk": { "encrypt": false }
     },
     "database": {
-      "disk": { "layout": "custom", "bootMode": "uefi" },
-      "boot": { "loader": "systemd-boot" }
+      "disk": { "layout": "custom", "bootMode": "uefi" }
     }
   },
   "users": {

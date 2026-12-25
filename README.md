@@ -277,8 +277,8 @@ connection](docs/explanation/remote-provisioning.md).
 > `fleet fetch`, after which the repo, the machine and its running system agree. Local
 > VMs also cover the deploy of a sealed machine and its undo, joining a tailnet with an issued key
 > (Headscale in place of Tailscale), and an ARM machine: its system builds, and its USB installer
-> boots, emulated. Still to test: real hardware, a cloud provider, issuing a key with Tailscale's
-> own service, a full install on ARM, and an install with a custom disk layout.
+> boots, emulated; and a server with two mirrored disks, installed on them and booted. Still to test: real hardware, a cloud provider, issuing a key with Tailscale's
+> own service, and a full install on ARM.
 
 ## Repos from before machine folders
 
@@ -370,6 +370,8 @@ Before a release, run these too. They need KVM (the ARM one does not) and a few 
   cuts it off or fails.
 - `nix build .#tailscale-test` joins a machine to a tailnet (Headscale) with a key issued for it,
   reboots it, and brings it back after it was removed.
+- `nix build .#install-test` partitions two disks as a mirror, installs `tests/servers`' database
+  server on them with disko, and boots it.
 - `nix build .#arm-test` builds an ARM machine and boots its USB installer,
   emulated. It needs a computer that
   [can build for ARM](docs/how-to/run-servers-and-cloud-machines.md#arm-machines).

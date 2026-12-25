@@ -53,6 +53,9 @@ in
       };
     };
   };
+  # Either disk boots alone: the loader goes where firmware looks by itself, as a firmware entry
+  # would name one of the two.
+  boot.loader.efi.canTouchEfiVariables = false;
   boot.swraid.mdadmConf = "MAILADDR root";
 
   services.postgresql.enable = true;
