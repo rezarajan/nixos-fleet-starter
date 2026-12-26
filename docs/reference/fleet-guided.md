@@ -111,9 +111,10 @@ Each step is one shell line, run in the fleet repo:
 - **With programs from the Nix store only.** The guide and its steps never use your `PATH`
   ([`lib/guide.nix`](../../lib/guide.nix)), so they run the same everywhere.
 - **With a clean environment:** your answers, and what the tools need to find your own
-  configuration: `HOME`, the `XDG_*` folders, `SSH_AUTH_SOCK`, `SOPS_*` (`SOPS_AGE_KEY_FILE`
+  configuration: `HOME`, the `XDG_*` folders, `SSH_AUTH_SOCK`, `GNUPGHOME`, `GPG_TTY`, `SOPS_*` (`SOPS_AGE_KEY_FILE`
   defaults to `setup`'s `key` answer) and `NIX_CONFIG` (flakes are turned on for the step).
-  Your Nix, git, jj and SSH settings apply, as they do when you type the commands.
+  Your Nix, git, jj and SSH settings apply, as they do when you type the commands. So does
+  commit signing with GPG: the step's own `gpg` talks to your running `gpg-agent`.
 
 Writing a USB stick needs root: that one step runs through the system's `sudo`, with the
 same Nix-store programs.

@@ -185,7 +185,7 @@ func (w *Workspace) Close() {
 }
 
 // Env: the clean environment a step runs in. What the tools need to find your configuration
-// (Nix, git, jj, ssh, sops), the answers as variables, and nothing else.
+// (Nix, git, jj, ssh, gpg, sops), the answers as variables, and nothing else.
 func (w *Workspace) Env(answers map[string]string) []string {
 	e := []string{
 		"PATH=" + w.Path,
@@ -202,7 +202,7 @@ func (w *Workspace) Env(answers map[string]string) []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch {
-		case k == "USER", k == "LOGNAME", k == "TMPDIR", k == "SSH_AUTH_SOCK",
+		case k == "USER", k == "LOGNAME", k == "TMPDIR", k == "SSH_AUTH_SOCK", k == "GNUPGHOME", k == "GPG_TTY",
 			strings.HasPrefix(k, "XDG_"), strings.HasPrefix(k, "SOPS_"),
 			strings.HasPrefix(k, "FLEET_") && k != "FLEET_SECRETS" && k != "FLEET_WS":
 			e = append(e, kv)

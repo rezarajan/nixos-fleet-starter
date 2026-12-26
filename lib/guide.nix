@@ -139,6 +139,7 @@ pkgs.writeShellApplication {
       [
         git
         jujutsu
+        gnupg # jj and git sign commits with it when your configuration says so
         age
         openssh
         sops
