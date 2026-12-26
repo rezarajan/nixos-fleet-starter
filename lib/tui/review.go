@@ -60,6 +60,9 @@ func (r *review) Update(msg tea.Msg) tea.Cmd {
 		}
 		return a.startRun()
 	case "esc":
+		if a.direct { // back to the questions: only ctrl+c leaves
+			return a.ask(a.j.Questions)
+		}
 		return a.toHome()
 	case "ctrl+e":
 		return a.ask(a.j.Questions)

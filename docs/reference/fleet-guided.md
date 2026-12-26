@@ -29,7 +29,7 @@ installs, `c` connects, `d` deploys, `s` changes a setting and `x` removes the o
 
 1. **The form.** It asks for the answers it does not have yet, on one form: enter goes on,
    shift+tab goes back to any earlier answer, and a list made from an earlier answer is made
-   again when that answer changes. Lists are searched by typing. esc leaves; nothing has run.
+   again when that answer changes. Lists are searched by typing. esc goes back; nothing has run. Only ctrl+c quits the program.
 2. **Secrets on the form.** Passwords, the Tailscale OAuth client, Wi-Fi passphrases and an encrypted
    machine's disk passphrase are asked on the same form, hidden, a password twice. A typo is
    caught at once, and shift+tab goes back to fix it. They are never saved: for the run they

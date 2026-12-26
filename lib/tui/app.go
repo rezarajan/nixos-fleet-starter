@@ -221,6 +221,9 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (a *app) leaveForm() tea.Cmd {
 	for _, q := range a.j.Plain() {
 		if _, ok := a.ans[q.Name]; !ok {
+			if a.direct { // nothing to go back to: only ctrl+c leaves
+				return nil
+			}
 			return a.toHome()
 		}
 	}

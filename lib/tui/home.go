@@ -153,8 +153,6 @@ func (h *home) Update(msg tea.Msg) tea.Cmd {
 			h.msel = min(h.msel+1, len(a.fleet.Machines)-1)
 		case "esc":
 			h.machines = false
-		case "q":
-			return tea.Quit
 		default:
 			for _, act := range machineActions {
 				if k.String() == act.key {
@@ -189,10 +187,7 @@ func (h *home) Update(msg tea.Msg) tea.Cmd {
 			return a.start(shown[h.sel], nil)
 		}
 		return nil
-	case "esc":
-		if h.search.Value() == "" {
-			return tea.Quit
-		}
+	case "esc": // clears the search, never quits: only ctrl+c does
 		h.search.SetValue("")
 		h.sel = 0
 		return nil
@@ -255,7 +250,7 @@ func (h *home) View() string {
 		}
 		keys = append(keys, "tab", "journeys")
 	}
-	keys = append(keys, "esc", "quit")
+	keys = append(keys, "ctrl+c", "quit")
 	return a.header("") + "\n" + body + "\n" + a.footer(keys...)
 }
 
