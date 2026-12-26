@@ -1,7 +1,9 @@
-# fleet-image-identity <rt> <host> <out>: the fleet installer image (installer/image.nix)
-# with one machine's identity put in, written to <out>. The identity is a second initrd in
-# the same layout the kexec switch carries (installer/default.nix), so the installer comes up
-# as <host>: on its tailnet name and on its Tailcat address. Never stored in the Nix store.
+# fleet-image-identity <rt> <flake> <host> <wifi> <out> [disk|pxe]: the image of a schematic
+# (installer/default.nix) with one machine's identity put in (carry.nix), written to <out>. With
+# <host> "", any machine's: it then names itself. The identity is never stored in the Nix store.
+#
+#   disk   a file, for a USB stick or a virtual machine (installer/image.nix)
+#   pxe    a folder, for a network boot with iPXE
 {
   writeShellApplication,
   coreutils,
@@ -9,7 +11,9 @@
   cpio,
   gzip,
   mtools,
+  fleet-carry,
   installerImage,
+  installerPxe,
 }:
 writeShellApplication {
   name = "fleet-image-identity";
@@ -19,25 +23,31 @@ writeShellApplication {
     cpio
     gzip
     mtools
+    fleet-carry
   ];
   text = ''
-    rt=$1 host=$2 out=$3
-    ird=$rt/initrd
-    mkdir -p "$ird/ssh" "$ird/fleet-carry/tailcat"
-    install -m 600 "$rt/id/ssh_host_ed25519_key" "$ird/ssh/"
-    install -m 644 "$rt/id/ssh_host_ed25519_key.pub" "$ird/ssh/"
-    cp "$rt/id/provision_key.pub" "$ird/ssh/authorized_keys"
-    echo "$host" > "$ird/fleet-carry/hostname"
-    [ ! -s "$rt/id/tailscale-auth-key" ] || install -m 400 "$rt/id/tailscale-auth-key" "$ird/fleet-carry/"
-    if [ -s "$rt/address" ]; then
-      cp "$rt/id/tailcat/server.private.json" "$rt/id/tailcat/allow" "$rt/id/tailcat/authorized_keys" "$ird/fleet-carry/tailcat/"
-    fi
-    # No carried network: the installer uses DHCP. (Its restore step expects these files.)
-    for f in addrs routes-v4 routes-v6; do echo '[]' > "$ird/$f.json"; done
-    (cd "$ird" && find . | cpio -o -H newc --quiet | gzip -9) > "$rt/identity.img"
+    rt=$1 flake=$2 host=$3 wifi=$4 out=$5 format=''${6:-disk}
+    case $format in disk | pxe) ;; *) echo "fleet: --format is disk or pxe" >&2; exit 2 ;; esac
+    umask 077
+    mkdir -p "$rt/initrd"
+    fleet-carry "$rt" "$flake" "$host" "$wifi" "$rt/initrd/fleet-carry"
+    # Its own number: it installs a machine once (installer/agent/identity.go).
+    od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$rt/initrd/fleet-carry/image-id"
+    # For any machine: a secret, for each to stay one tailnet device however often it starts (the same).
+    [ -n "$host" ] || od -An -tx1 -N32 /dev/urandom | tr -d ' \n' >"$rt/initrd/fleet-carry/machine-seed"
+    (cd "$rt/initrd" && find . | cpio -o -H newc --quiet -R 0:0 | gzip -9) >"$rt/identity.img"
 
-    install -m 600 ${installerImage}/fleet-installer.img "$rt/stick.img"
-    MTOOLS_SKIP_CHECK=1 mcopy -o -i "$rt/stick.img@@1M" "$rt/identity.img" ::/identity.img
-    install -m 600 "$rt/stick.img" "$out"
+    if [ "$format" = pxe ]; then
+      mkdir -p "$out"
+      install -m 644 ${installerPxe}/{bzImage,initrd,boot.ipxe} "$out/"
+      install -m 600 "$rt/identity.img" "$out/identity.img"
+      exit 0
+    fi
+
+    # Written beside its place first (large, and maybe on another disk than $rt, which is in memory).
+    trap 'rm -f "$out.part"' EXIT
+    install -m 600 ${installerImage}/fleet-installer.img "$out.part"
+    MTOOLS_SKIP_CHECK=1 mcopy -o -i "$out.part@@1M" "$rt/identity.img" ::/identity.img
+    mv "$out.part" "$out"
   '';
 }

@@ -85,14 +85,15 @@ Type `vm-01` to confirm. Now watch the stages:
 
 - **Syncing**: the seed and `hosts/vm-01/identity.json` (the machine's public identity) are
   brought up to date.
-- **Switching the machine to the fleet installer**: the VM drops off the network. For a
-  minute, nothing answers. (The switch uses *kexec*: it loads the installer's kernel from the
+- **Putting vm-01 into maintenance mode**: the VM drops off the network. For a
+  minute, nothing answers. (The switch uses *kexec*: it loads the kernel of maintenance mode from the
   running system, so nobody has to press a key.)
-- It's back, as the *same* tailnet device `old-vm`, now running the installer from memory.
+- It's back, as the *same* tailnet device `old-vm`, now running from memory.
   That's the whole trick: [how it works](../explanation/remote-provisioning.md).
 - **Recording vm-01's hardware**: saved to `hosts/vm-01/facter.json`, along with
   `hosts/vm-01/install.json`. Commit both.
-- **Building**, **Installing**, **Handing over**, then rebooting into vm-01.
+- **Building**, then **Installing**: the VM does this by itself, in six numbered steps, and restarts
+  into vm-01. Open its display to watch, or close your laptop: `fleet install vm-01` picks it up again.
 - **Verifying**: `fleet` logs in as `admin` over Tailscale SSH, checks sudo, then removes the
   provisioning Tailcat access.
 

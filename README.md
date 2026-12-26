@@ -8,7 +8,7 @@ network. Describe your machines and people in a
 small private repo, and one command does the rest.
 
 ```bash
-fleet image front-desk --out front-desk.img   # a USB stick for a brand-new PC
+fleet image front-desk --out front-desk.img   # a small image for a brand-new PC
 fleet install front-desk                       # from anywhere: wipe, install, verify
 fleet deploy                                   # later: update every machine
 ```
@@ -23,7 +23,7 @@ machines, keys or secrets itself. You get updates with `nix flake update`, check
 | **Desktop** | NixOS 26.11 · KDE Plasma 6 (Wayland) · Chrome · office suite (pdfcraft, wordcraft, gridcraft) · OBS · Ghostty |
 | **Reach** | Tailscale, with [Tailcat](https://tailscale.com/blog/tailcat) as a second way in while provisioning. Per machine: Tailscale, OpenSSH, or in-person only |
 | **Deploy** | Tags, a canary first, many machines at once, from your laptop. A machine that a deploy cuts off goes back by itself |
-| **Install** | One command, over the network. Bare metal from a USB stick, or any running Linux. `fleet adopt` takes over a NixOS install and keeps its disk |
+| **Install** | One command, over the network. Bare metal from a [small image that runs in memory](docs/explanation/maintenance-mode.md) (about 150 MB, put together from layers), or any running Linux. A lost connection stops nothing. `fleet adopt` takes over a NixOS install and keeps its disk |
 | **Identity** | Every machine's keys derived from one fleet seed: nothing per machine to store or copy |
 | **Disks** | btrfs, hourly snapshots of `/` and `/home`, optional encryption. Limine boot loader by default (systemd-boot or GRUB selectable); UEFI or legacy BIOS |
 | **Hardware** | Detected per machine: drivers, firmware, GPUs (incl. Nvidia), VM guest tools, 3D in VMs |
@@ -77,7 +77,8 @@ hosts/
     install.json, identity.json  recorded by fleet at install: leave them
   local/<name>/                a machine installed once, then on its own: the same files
 secrets/                       encrypted secrets (`set-secret` writes them), a machine's own in hosts/
-installer.nix                  optional: your additions to the installer (a driver, a static address)
+extensions/<name>.nix          optional: your own layers for the installer images (fleet factory)
+installer.nix                  optional: what every installer image of yours gets
 journeys.txt                   optional: your own commands in guided `fleet`
 secrets/common.yaml.example    what the secrets look like, unencrypted
 ```
@@ -231,7 +232,7 @@ sequenceDiagram
     actor You as You (fleet)
     participant Net as Tailnet / Tailcat
     participant PC as The machine
-    participant Inst as Fleet installer (in RAM)
+    participant Inst as Maintenance mode (in RAM)
 
     Note over You: fleet install derives the host's keys from the fleet seed.<br/>They live in a RAM folder for this one command.
     alt Bare metal
@@ -242,17 +243,17 @@ sequenceDiagram
     end
     You->>Net: connect (tailnet name first, then Tailcat address)
     alt Booted from the stick
-        Note over PC,Inst: already the fleet installer, no switch needed
+        Note over PC,Inst: in maintenance mode already, no switch needed
     else Any other system
         You->>PC: carry identity over: Tailscale state, identity key, Tailcat key
-        You->>PC: switch to the fleet installer with kexec
+        You->>PC: switch to maintenance mode with kexec
         PC--xNet: old system gone
         Inst->>Net: back as the SAME tailnet device and the SAME Tailcat address
     end
     You->>Inst: record hardware (hosts/host/facter.json) and install facts (install.json)
-    You->>Inst: build, then partition (disko) and install (nixos-anywhere)
-    You->>Inst: hand over Tailscale state and the Tailcat key to the new disk
-    Inst->>Inst: reboot
+    You->>Inst: build, then hand over the plan and what no binary cache has
+    Inst->>Inst: partition, install, keep the Tailscale state and Tailcat key, reboot
+    Note over You,Inst: a lost connection stops nothing: fleet connects again and goes on
     PC->>Net: new system, same tailnet device, same Tailcat address
     You->>PC: verify each access path on its own
     alt all verified
@@ -266,20 +267,15 @@ sequenceDiagram
 The full version, with the reasons behind each step: [How remote provisioning keeps its
 connection](docs/explanation/remote-provisioning.md).
 
-> **Status:** tested end to end on virtual machines: remote install, adopt, and a blank
-> machine booted from a `fleet image` stick, reached over Tailscale; on one VM, a fresh
-> install over OpenSSH, a reinstall over Tailcat alone, a `fleet image` stick installed over
-> Tailcat, the fallback watchdog (break-glass Tailcat started when every path was down, and
-> stopped when one came back), and `fleet adopt` over OpenSSH, including its reboot-to-undo;
-> then `nix flake check`, `colmena build` and `nixos-rebuild --target-host`; an open machine
-> installed with its own `/etc/nixos`, rebuilt on itself to the very system the repo builds, a
-> change of its own kept through `fleet deploy`, then `fleet-hardware`, `fleet hardware` and
-> `fleet fetch`, after which the repo, the machine and its running system agree. Local
-> VMs also cover the deploy of a sealed machine and its undo, joining a tailnet with an issued key
-> (Headscale in place of Tailscale), and an ARM machine: its system builds, and its USB installer
-> boots, emulated; and a server with two mirrored disks, installed on them, booted, and
-> booted again from one after the other was wiped. Still to test: real hardware, a cloud provider, issuing a key with Tailscale's
-> own service, and a full install on ARM.
+> **Status:** local VM tests cover installs over a tailnet (Headscale in place of Tailscale), from
+> images and from a running Linux, interrupted in every way listed under `image-test` below; the
+> deploy of a sealed machine and its undo; joining a tailnet with an issued key; and a server with
+> two mirrored disks, booted again from one after the other was wiped. An earlier installer was also
+> run by hand on virtual machines over Tailscale itself, OpenSSH and Tailcat, with `fleet adopt`, the
+> fallback watchdog, and open machines rebuilt on themselves; those runs have not been repeated with
+> today's maintenance mode. Still to test with it: real hardware, Wi-Fi, a whole install on legacy BIOS, a network boot,
+> Tailcat routes, ARM (it evaluates; `arm-test` needs a computer that can build for ARM), a cloud
+> provider, and issuing a key with Tailscale's own service.
 
 ## Repos from before machine folders
 
@@ -296,7 +292,7 @@ sealed, with a `configuration.nix` each (a `default.nix` is imported by it). Set
 | **Tutorial**: learn by doing | [Your first fleet: one VM, installed over Tailscale](docs/tutorials/your-first-fleet.md) |
 | **How-to guides**: get a task done | [Add a machine](docs/how-to/add-a-machine.md) · [Run a sealed fleet](docs/how-to/run-a-sealed-fleet.md) · [Keep open machines](docs/how-to/keep-open-machines.md) · [Run servers and cloud machines](docs/how-to/run-servers-and-cloud-machines.md) · [Install a local machine](docs/how-to/install-a-local-machine.md) · [Install a machine remotely](docs/how-to/install-a-machine.md) · [Install bare metal with a USB stick](docs/how-to/install-bare-metal-with-a-usb-stick.md) · [Adopt an existing NixOS install](docs/how-to/adopt-a-machine.md) · [Reach a machine not on your tailnet](docs/how-to/reach-a-machine-not-on-your-tailnet.md) · [Recover when provisioning stops](docs/how-to/recover-from-a-failed-run.md) · [Day to day](docs/how-to/day-to-day.md) |
 | **Reference**: look something up | [The `fleet` command](docs/reference/fleet-cli.md) · [Guided `fleet`](docs/reference/fleet-guided.md) · [Access settings](docs/reference/access.md) · [Your fleet repo and its settings](docs/reference/fleet-repo.md) |
-| **Explanation**: understand why | [How machines are kept: sealed, open and local](docs/explanation/how-machines-are-kept.md) · [How remote provisioning keeps its connection](docs/explanation/remote-provisioning.md) · [Security model](docs/explanation/security.md) |
+| **Explanation**: understand why | [How machines are kept: sealed, open and local](docs/explanation/how-machines-are-kept.md) · [How remote provisioning keeps its connection](docs/explanation/remote-provisioning.md) · [Maintenance mode and the image factory](docs/explanation/maintenance-mode.md) · [Security model](docs/explanation/security.md) |
 
 ## Things to know
 
@@ -311,7 +307,7 @@ sealed, with a `configuration.nix` each (a `default.nix` is imported by it). Set
 
 ```
 flake.nix            lib.mkFleet, the fleet-repo template, checks
-lib/mkFleet.nix      lib.mkFleet: a fleet repo's files into systems, a Colmena hive, each machine's /etc/nixos (exports), the installer and the fleet CLI
+lib/mkFleet.nix      lib.mkFleet: a fleet repo's files into systems, a Colmena hive, each machine's /etc/nixos (exports), the images and the fleet CLI
 lib/machine.nix      one machine's modules, the same in the repo and in its /etc/nixos; lib.mkMachine builds the latter
 lib/set-secret.nix   set-secret, with the fleet's sops config
 lib/tailcat-login.nix  what an SSH session over Tailcat runs: a login, so NixOS's PATH is there
@@ -336,7 +332,7 @@ tests/journeys.sh    the journeys, run as you run them; tests/journeys/expected 
 tests/terminal.py    guided `fleet set` in a terminal: typing to search, going back, running it
 lib/fleet/           the fleet command: small steps, and each machine's programs built from its config
 modules/             what every machine gets (access.nix decides how it is reached)
-installer/           the fleet's kexec installer and USB image: carry a machine's identity across the switch
+installer/           maintenance mode, and the factory that composes its images from layers (extensions/)
 scripts/             the journeys (journeys.txt), fleet-config, set-secret
 template/            the skeleton of a fleet repo (`nix flake new -t`)
 docs/                tutorials, how-to guides, reference, explanation
@@ -347,7 +343,7 @@ docs/                tutorials, how-to guides, reference, explanation
 | Check | What it holds to |
 | --- | --- |
 | `example-defaults`, `example-host`, `boot-loaders` | `tests/fleet`, a repo from the first release, still evaluates unchanged, to a full system, with every boot loader |
-| `installer`, `template` | The installer evaluates; the template's settings are real ones, with valid values, and its uninstalled machine is left out of `nixosConfigurations` |
+| `installer`, `template` | Maintenance mode evaluates; the template's settings are real ones, with valid values, and its uninstalled machine is left out of `nixosConfigurations` |
 | `example-checks` | `tests/fleet`'s own `nix flake check`, as a fleet repo runs it after an update |
 | `secrets` | The secrets the machines declare, which `fleet secret` asks for, include a machine's own users, Wi-Fi and access settings (`tests/secrets`) |
 | `identity` | The keys derived from a fixed seed are the very ones derived before (`tests/identity/expected`): an update never changes a machine's identity or Tailcat address |
@@ -360,6 +356,7 @@ docs/                tutorials, how-to guides, reference, explanation
 | `authkey` | A machine gets its own Tailscale key, the fleet's, or one issued with an OAuth client or a trusted issuer's token |
 | `servers` | `tests/servers`: an ARM machine, tags, no desktop, a custom disk layout and a machine's own secret come out as declared |
 | `rollout` | `fleet deploy` picks the machines it should, stops after a bad canary and only then, and ends with the right status |
+| `factory` | The same schematic is the same image, whatever the order it is written in; a fleet's own extension is in the catalogue and a layer of its own; an unknown one is refused by name |
 | `format` | `nix fmt` has nothing to change |
 | `migrate` | `fleet migrate` turns `tests/fleet` into `tests/migrated`, file for file, and its machine builds the same system |
 
@@ -369,11 +366,15 @@ Before a release, run these too. They need KVM (the ARM one does not) and a few 
 
 - `nix build .#deploy-test` deploys between two VMs, and holds a machine to undoing a deploy that
   cuts it off or fails.
+- `nix build .#image-test` installs machines from their images over a tailnet (Headscale), whole: the
+  connection is cut in the middle, `fleet install` is killed and started again, the power goes, the
+  image is started again after the install, a machine starts from an image for any machine, and one
+  that runs another Linux is switched over with kexec. Each must end as the same tailnet device.
 - `nix build .#tailscale-test` joins a machine to a tailnet (Headscale) with a key issued for it,
   reboots it, and brings it back after it was removed.
 - `nix build .#install-test` partitions two disks as a mirror, installs `tests/servers`' database
   server on them with disko, and boots it; then wipes one disk, and it boots from the other.
-- `nix build .#arm-test` builds an ARM machine and boots its USB installer,
+- `nix build .#arm-test` builds an ARM machine and boots its image,
   emulated. It needs a computer that
   [can build for ARM](docs/how-to/run-servers-and-cloud-machines.md#arm-machines).
 - `nix build .#boot-test` boots `tests/fleet`'s machine with every fleet module, and checks that its

@@ -1,8 +1,8 @@
-# The fleet installer as a USB stick image: one FAT32 partition that Limine boots on UEFI
-# (EFI/BOOT/BOOTX64.EFI, or BOOTAA64.EFI for ARM) and, for x86, on legacy BIOS (stage 1 in the
-# MBR, limine-bios.sys on the partition). It loads the installer's kernel and initrd, plus
-# /identity.img: a second initrd with one machine's identity. Here it is empty; `fleet image
-# <host>` puts the machine's in, at write time, so no machine's keys are ever in the Nix store.
+# Maintenance mode as a disk image, for a USB stick or a virtual machine: one FAT32 partition that
+# Limine boots on UEFI (EFI/BOOT/BOOTX64.EFI, or BOOTAA64.EFI for ARM) and, for x86, on legacy
+# BIOS (stage 1 in the MBR, limine-bios.sys on the partition). It loads the kernel, the layers
+# (default.nix) and /identity.img: who the machine is. Here that one is empty; `fleet image` puts
+# it in when it writes the file, so no machine's keys are ever in the Nix store.
 {
   runCommand,
   util-linux,
@@ -11,7 +11,7 @@
   limine,
   cpio,
   gzip,
-  installerBoot,
+  boot,
   # The machines' package set, which may be of another architecture than the one this is built
   # on: only its boot loader file is copied, nothing of it runs.
   targetPkgs,
@@ -32,25 +32,34 @@ runCommand "fleet-installer-image"
     ];
   }
   ''
-    boot=${installerBoot}
-    # Kernel + initrd, plus 64 MB for the identity and the boot loader.
-    size=$(( ($(stat -L -c %s $boot/bzImage) + $(stat -L -c %s $boot/initrd)) / 1048576 + 64 ))
+    boot=${boot}
+    # What it holds, plus 40 MB for the identity, the boot loader and the file system itself.
+    size=$(( $(cat $boot/bzImage $boot/*.img | wc -c) / 1048576 + 40 ))
     img=fleet-installer.img
     truncate -s "''${size}M" $img
     printf 'label: dos\nstart=2048, type=c, bootable\n' | sfdisk --quiet $img
+    # FLEETBOOT: how maintenance mode finds the image it came from (agent/identity.go).
     mkfs.vfat -F 32 -n FLEETBOOT --offset 2048 $img $(( size * 1024 - 1024 )) >/dev/null
     p="$img@@1M"
 
-    cat > limine.conf <<CONF
-    timeout: 3
+    entry() {
+      cat <<CONF
 
-    /Fleet installer
+    /$1
         protocol: linux
         path: boot():/bzImage
-        module_path: boot():/initrd
+    $(sed 's|^|    module_path: boot():/|' $boot/layers)
         module_path: boot():/identity.img
-        cmdline: $(cat $boot/cmdline)
+        cmdline: $(cat $boot/cmdline)$2
     CONF
+    }
+    {
+      echo "timeout: 3"
+      entry "Maintenance mode" ""
+      entry "Maintenance mode, with a root shell on the second screen (Alt+F2)" " fleet.shell"
+      # An image installs a machine once (agent/identity.go); this one does it over.
+      entry "Install again, although this image has installed this machine" " fleet.again"
+    } > limine.conf
 
     # An empty identity: boots, but joins nothing. `fleet image` replaces it.
     mkdir empty && (cd empty && find . | cpio -o -H newc --quiet | gzip -9) > identity.img
@@ -58,7 +67,8 @@ runCommand "fleet-installer-image"
     export MTOOLS_SKIP_CHECK=1
     mmd -i $p ::/EFI ::/EFI/BOOT
     mcopy -i $p $boot/bzImage ::/bzImage
-    mcopy -i $p $boot/initrd ::/initrd
+    while read -r l; do mcopy -i $p $boot/$l ::/$l; done < $boot/layers
+    mcopy -i $p $boot/schematic.json ::/schematic.json
     mcopy -i $p identity.img ::/identity.img
     mcopy -i $p limine.conf ::/limine.conf
     mcopy -i $p ${targetPkgs.limine}/share/limine/${efi} ::/EFI/BOOT/${efi}

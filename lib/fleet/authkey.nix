@@ -2,8 +2,8 @@
 # Tailscale auth key this machine joins the tailnet with, in <rt>/id/tailscale-auth-key. In this order:
 #
 #   1. its own: tailscale-auth-key in secrets/hosts/<host>.yaml (set-secret --host)
-#   2. the fleet's: tailscale-auth-key in secrets/common.yaml. The machine and the installer
-#      decrypt that one themselves, so there is nothing to write
+#   2. the fleet's: tailscale-auth-key in secrets/common.yaml. An installed machine decrypts that
+#      one itself; for maintenance mode, which decrypts nothing, it is in <rt>/id/tailscale-common-key
 #   3. issued now, by Tailscale, for this machine: pre-approved, with the tags (comma-separated),
 #      good for <lifetime> seconds, and for one device unless reusable. fleet proves itself with
 #        - the OAuth client secret in secrets/admin.yaml, which only the admins can decrypt, or
@@ -42,7 +42,10 @@ writeShellApplication {
       sops decrypt --extract '["tailscale-auth-key"]' "$own" >"$out"
       exit 0
     fi
-    if has "$common" tailscale-auth-key; then exit 0; fi
+    if has "$common" tailscale-auth-key; then
+      sops decrypt --extract '["tailscale-auth-key"]' "$common" >"$rt/id/tailscale-common-key"
+      exit 0
+    fi
 
     # post PATH CURL-ARGS...: the answer in $rt/answer, or Tailscale's reason and stop.
     post() {

@@ -21,7 +21,8 @@ secrets/fleet.yaml     the fleet seed (random, made once), encrypted to the admi
 secrets/common.yaml    encrypted with sops, to every machine: password hashes, Wi-Fi passphrases
 secrets/admin.yaml     encrypted to the admins only: the OAuth client that issues the machines' Tailscale keys
 secrets/hosts/<name>.yaml  a machine's own secrets, encrypted to it alone: its fallback key, and yours
-installer.nix          optional: a NixOS module added to the installer
+extensions/<name>.nix  optional: your own extensions for installer images: NixOS modules, each a layer
+installer.nix          optional: a NixOS module added to every installer image
 journeys.txt           optional: journeys of your own, added to guided fleet's
 ```
 
@@ -84,7 +85,7 @@ edit or fork it, and an update never touches your files.
 | A secret, of the fleet or of one machine | `fleet secret` | `secrets/` |
 | Anything else NixOS can do, on every machine | edit | `shared/default.nix` |
 | Anything else NixOS can do, on one machine | edit | its `configuration.nix` |
-| The installer | edit | `installer.nix` |
+| What installer images have | `fleet set` | `installer.extensions`, `installer.kernelParams`; your own: `extensions/<name>.nix`, `installer.nix` |
 | Guided `fleet`'s commands | edit | `journeys.txt` ([syntax](../../scripts/journeys.txt)) |
 
 Where your NixOS configuration and the template's disagree on an option, `lib.mkForce` makes yours
@@ -125,8 +126,8 @@ in the first layout, the names in `hosts.json` and any directory `hosts/<name>/`
 | `colmenaHive` | The installed sealed machines, for `colmena` (`fleet deploy` takes the open ones itself) |
 | `packages.<system>.<machine>` | An installed machine's system (`toplevel`), for its own architecture: `system` if it sets one, else its hardware report's. `nix flake show` only evaluates it: nothing is built or fetched |
 | `checks.<system>` | `nix flake check`: `host-<machine>` evaluates each installed machine to its full system (nothing is built); `settings` evaluates every machine's settings, installed or not |
-| `packages.<system>.installer` | The fleet's kexec installer, for that architecture |
-| `packages.<system>.installerBoot`, `installerImage` | The installer as a Limine USB image, without any machine's identity. `fleet image` adds that |
+| `packages.<system>.installer` | Maintenance mode for a running system (kexec), for that architecture |
+| `packages.<system>.installerBoot`, `installerImage` | Its kernel and layers, and the boot image of them, without any machine's identity. `fleet image` adds that |
 | `packages.<system>.fleet`, `set-secret` | The CLI and the secrets helper |
 | `apps.<system>.fleet`, `devShells.<system>.default` | `nix run .#fleet`, and the dev shell |
 | `legacyPackages.<system>.fleet` | Each machine's `fleet` programs (`hosts.<machine>.install`, ...), `exports.<machine>` (an open or local machine's `/etc/nixos`), `facts` (what Nix makes of each machine: kind, sealed, installed, …), `sopsConfig`, sops's config, read again by `fleet sync` (tools get it as `SOPS_CONFIG`), and `secrets`, the secrets the machines need |
@@ -155,7 +156,9 @@ files by hand. A misspelled setting or a wrong value stops the build, naming it.
 | `secrets.admins` | `[]` | Age recipients (`age1...`) who may decrypt everything, the fleet seed included: `age-keygen -y "$SOPS_AGE_KEY_FILE"`. Fleet-wide only |
 | `secrets.agePlugins` | `[]` | Age plugins your key needs, by name: `"yubikey"`, `"tpm"`, … (nixpkgs' `age-plugin-<name>`), wherever sops runs. Fleet-wide only |
 | `users` | `{}` | Every account, on every machine. See below |
-| `wifi` | `{}` | Wi-Fi networks the machines and the fleet installer join at boot: `"office": { "ssid": "Office Wi-Fi" }` (and `"hidden": true` if it is). Passphrase: the secret `wifi-<name>`. WPA2/WPA3-Personal only. A machine's own `wifi` replaces the list (`{}` for none); the installer joins `site.json`'s |
+| `wifi` | `{}` | Wi-Fi networks the machines and the fleet installer join at boot: `"office": { "ssid": "Office Wi-Fi" }` (and `"hidden": true` if it is). Passphrase: the secret `wifi-<name>`. WPA2/WPA3-Personal only. A machine's own `wifi` replaces the list (`{}` for none); its installer image joins the same ones |
+| `installer.extensions` | `[]` | Layers of the machine's installer image: `wifi` (on by itself when it has networks), `drivers`, `zfs`, `bcachefs`, or `<name>` for `extensions/<name>.nix`. `fleet factory` lists them |
+| `installer.kernelParams` | `[]` | Kernel parameters of its installer image |
 | `access.*` | | How a machine is reached. See [Access settings](access.md) |
 | `system` | its hardware report's, else every `systems` entry | A machine's CPU architecture: `x86_64-linux` or `aarch64-linux`. Picks which system `nix flake show` lists and the machine is built as. `fleet install` and `fleet adopt` check the real machine (`uname -m`) first |
 | `disk.manage` | `true` | Partition and format the disk (`fleet install`). `false` keeps the existing disks (`fleet adopt`) |

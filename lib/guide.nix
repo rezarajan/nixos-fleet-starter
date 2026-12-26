@@ -27,6 +27,7 @@ let
         "secrets.agePlugins" = "@plugins";
         sshKeys = "@sshkeys";
         tags = "@tags";
+        "installer.extensions" = "@extensions";
       };
       inner = t: if t.name == "nullOr" then inner t.nestedTypes.elemType else t;
       kind =

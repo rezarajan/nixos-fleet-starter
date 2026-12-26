@@ -42,8 +42,8 @@ in
         {
           assertion = config.hardware.facter.report != { };
           message = ''
-            No hardware report for this host. Generate hosts/<name>/facter.json with
-            nixos-anywhere --generate-hardware-config nixos-facter (see README).
+            No hardware report for this host. `fleet install` records it (facter.json);
+            `fleet hardware <host>` does it again on a machine that runs.
           '';
         }
       ];

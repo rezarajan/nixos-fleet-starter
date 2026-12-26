@@ -16,8 +16,10 @@
   hostNames,
   hasHostFile,
   admins,
-  installerFor, # by the machine's architecture, as are the images
-  imageFor,
+  factory, # installer/default.nix: the catalogue of extensions
+  installers, # { kexec, image, pxe, schematic }: by architecture, for a machine that is not in the fleet yet
+  hostInstallers, # each machine's, with the extensions it asks for
+  site,
   pkgsFor,
   systemOf,
   sopsConfigFile,
@@ -31,19 +33,20 @@ let
   inherit (pkgs) writeShellApplication;
   # The steps for machines of one architecture: what they put on a machine and run there (the
   # installer, Tailcat) is of its architecture, and the rest of this computer's.
-  stepsFor = lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] mkSteps;
+  stepsFor = lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (s: mkSteps s installers.${s});
   steps = stepsFor.${system};
   call = lib.callPackageWith (pkgs // steps);
   mkSteps =
-    targetSystem:
+    targetSystem: installer:
     let
       call = lib.callPackageWith (
         pkgs
         // {
           inherit targetSystem;
           targetPkgs = pkgsFor targetSystem;
-          installer = installerFor.${targetSystem};
-          installerImage = imageFor.${targetSystem};
+          installer = installer.kexec;
+          installerImage = installer.image;
+          installerPxe = installer.pxe;
         }
       );
     in
@@ -55,13 +58,22 @@ let
       fleet-authkey = call ./authkey.nix { inherit agePlugins; };
       fleet-session = call ./session.nix { inherit fleet-connect fleet-derive agePlugins; };
       fleet-provision = call ./provision.nix { inherit fleet-on; };
-      fleet-switch = call ./switch.nix { inherit fleet-on fleet-provision; };
+      fleet-carry = call ./carry.nix { inherit agePlugins; };
+      fleet-switch = call ./switch.nix {
+        inherit
+          fleet-on
+          fleet-wait
+          fleet-provision
+          fleet-carry
+          ;
+      };
+      fleet-probe = call ./probe.nix { inherit fleet-on; };
+      fleet-install = call ./install.nix { inherit fleet-on fleet-probe; };
       fleet-record = call ./record.nix { inherit fleet-on; };
-      fleet-handover = call ./handover.nix { inherit fleet-on; };
       fleet-verify = call ./verify.nix { inherit fleet-on; };
       fleet-cleanup = call ./cleanup.nix { inherit fleet-on; };
       fleet-activate = call ./activate.nix { inherit fleet-on; };
-      fleet-image-identity = call ./image.nix { };
+      fleet-image-identity = call ./image.nix { inherit fleet-carry; };
     };
 
   hosts = lib.genAttrs hostNames (
@@ -70,7 +82,7 @@ let
       inherit name system;
       inherit (machines.${name}) kind rel sealed;
       export = exports.${name};
-      steps = lib.attrValues stepsFor.${systemOf name};
+      steps = lib.attrValues (mkSteps (systemOf name) hostInstallers.${name});
       config = nixosConfigurations.${name}.config;
       freshLoader = freshConfigs.${name}.fleet.boot.loader;
       hasInstallFacts = hasHostFile name "install.json";
@@ -128,6 +140,67 @@ let
     ) hostNames;
     hostKeys = lib.concatMapStringsSep " " (n: "[${n}]=${lib.escapeShellArg (hostKeyOf n)}") hostNames;
   };
+
+  # `fleet image --any`: one image for however many machines. Each shows up on the tailnet, waiting,
+  # under a name of its own (`fleet machines` lists them), and `fleet install <host> --via
+  # tailscale:<that name>` makes it that machine of the fleet, as the same tailnet device.
+  imageAny = lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
+    target:
+    writeShellApplication {
+      name = "fleet-image-any";
+      runtimeInputs = lib.attrValues stepsFor.${target} ++ [ pkgs.coreutils ];
+      text = ''
+        [ $# -eq 2 ] && [ "$1" = --out ] || { echo "usage: fleet image --any [--system <architecture>] --out <file>" >&2; exit 2; }
+        out=$2 flake=''${FLEET_FLAKE:-$PWD}
+        rt=$(mktemp -d "''${XDG_RUNTIME_DIR:-/tmp}/fleet.XXXXXX")
+        trap 'rm -rf "$rt"' EXIT
+        fleet-session "$rt" "$flake" _any 1 1 0 ""
+        ${lib.optionalString site.access.tailscale.enable ''
+          fleet-authkey "$rt" "$flake" _any ${toString (7 * 86400)} true \
+            ${lib.escapeShellArg (lib.concatStringsSep "," site.access.tailscale.tags)} ${lib.escapeShellArg (toString site.access.tailscale.clientId)}
+        ''}
+        echo "==> Writing an image for any machine" >&2
+        fleet-image-identity "$rt" "$flake" "" ${lib.escapeShellArg (builtins.toJSON site.wifi)} "$out"
+        echo "    wrote $out. Whoever has it can put a machine on your tailnet: keep it safe, delete it after use." >&2
+        echo "    1. start any number of machines from it (sudo dd if=$out of=/dev/sdX bs=4M conv=fsync status=progress)" >&2
+        echo "    2. fleet machines                                        which are waiting, and what they are" >&2
+        echo "    3. fleet install <host> --via tailscale:maintenance-...   makes one that machine of your fleet" >&2
+      '';
+    }
+  );
+  # `fleet factory`: what an image can be made of, and what each machine's is made of.
+  factoryList =
+    let
+      line =
+        name: i:
+        "${name}|${i.schematic.id}|${i.schematic.system}|${
+          lib.concatStringsSep " " (i.schematic.extensions ++ i.schematic.kernelParams)
+        }";
+    in
+    writeShellApplication {
+      name = "fleet-factory";
+      runtimeInputs = [
+        pkgs.util-linux
+        pkgs.coreutils
+      ];
+      text = ''
+        echo "Extensions (fleet set installer.extensions; your own: extensions/<name>.nix):"
+        echo
+        fold -s -w 96 <<'EOF' | sed 's/^/  /'
+        ${lib.concatStringsSep "\n" (lib.mapAttrsToList (n: d: "${n}: ${d}") factory.extensions)}
+        EOF
+        echo
+        echo "Images (the same schematic is the same image, built once):"
+        echo
+        column -t -s '|' -o '   ' <<'EOF' | sed 's/^/  /'
+        machine|schematic|architecture|extensions and kernel parameters
+        ${lib.concatStringsSep "\n" (
+          [ (line "(--any)" installers.${system}) ] ++ lib.mapAttrsToList line hostInstallers
+        )}
+        EOF
+      '';
+    };
+  machinesWaiting = call ./machines.nix { };
 
   # What `fleet sync` derives per machine, decided by each machine's configuration.
   syncHosts = map (
@@ -280,7 +353,11 @@ let
              fleet hardware  <host> [--via <route>]   record its hardware again
              fleet fetch     <host> [--via <route>]   copy its own files (/etc/nixos) into the repo
              fleet export    <host> --out <dir>       its /etc/nixos, as install and deploy send it
-             fleet image     <host> --out <file>
+             fleet image     <host> [--format disk|pxe] --out <file>  an image that installs this machine
+             fleet image     --any [--system <architecture>] --out <file>  one for any machine: it then waits in
+             fleet machines                           the list of machines that wait to be installed
+             fleet factory                            what images can be made of, and what each machine's is
+             fleet dashboard <host> [--via <route>]   what a machine in maintenance mode shows on its screen
              fleet connect   <host> [--via <route>] [--user <name>]
              fleet address   <host>
              fleet rejoin    <host> [--via <route>]   put it back on the tailnet, with a new key
@@ -316,18 +393,32 @@ let
       case "''${1:-}" in
         sync) shift; needKey; exec nix run "$at.sync" -- "$@" ;;
         deploy | status) cmd=$1; shift; exec nix run "$at.$cmd" -- "$@" ;;
+        factory) shift; exec nix run "$at.factory" -- "$@" ;;
+        machines) shift; needKey; exec nix run "$at.machines" -- "$@" ;;
+        image)
+          [ $# -ge 2 ] || usage
+          needKey
+          if [ "$2" = --any ]; then
+            shift 2; target=${system}
+            if [ "''${1:-}" = --system ]; then [ $# -ge 2 ] || usage; target=$2; shift 2; fi
+            nix run "$at.sync"
+            exec nix run "$at.imageAny.\"$target\"" -- "$@"
+          fi
+          host=$2; shift 2
+          canBuild "$host"
+          nix run "$at.sync"
+          exec nix run "$at.hosts.\"$host\".image" -- "$@" ;;
         export)
           [ $# -ge 2 ] || usage
           host=$2; shift 2
           exec nix run "$at.hosts.\"$host\".export" -- "$@" ;;
-        hardware | fetch | install | adopt | image | connect | address | bootstrap | rejoin)
+        hardware | fetch | install | adopt | dashboard | connect | address | bootstrap | rejoin)
           [ $# -ge 2 ] || usage
           cmd=$1 host=$2; shift 2
           needKey
-          case "$cmd" in install | image | adopt) canBuild "$host" ;; esac
-          # Sync first: the installer and the USB image embed the encrypted secrets, so a new
-          # machine must already be a recipient when they are built (in the next step).
-          case "$cmd" in install | adopt | image) nix run "$at.sync" ;; esac
+          case "$cmd" in install | adopt) canBuild "$host" ;; esac
+          # Sync first: the machine must be able to decrypt its secrets, which are in its system.
+          case "$cmd" in install | adopt) nix run "$at.sync" ;; esac
           exec nix run "$at.hosts.\"$host\".$cmd" -- "$@" ;;
         *) usage ;;
       esac
@@ -338,10 +429,13 @@ in
   inherit
     hosts
     sync
+    imageAny
     deploy
     status
     dispatcher
     steps
     stepsFor
     ;
+  machines = machinesWaiting;
+  factory = factoryList;
 }

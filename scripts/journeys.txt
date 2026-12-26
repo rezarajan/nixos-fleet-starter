@@ -92,6 +92,17 @@ Boot the PC from the stick (you) | you: Boot the PC from the stick (Secure Boot 
 Install $host | fleet install "$host" --yes
 Let Nix see the new files | if [ -d .jj ]; then jj status >/dev/null; else git add -A; fi
 
+## image-any | Write one image for many new machines: each waits on your tailnet to be given a name
+? out | Where to write it (outside the fleet repo: it holds a key to your tailnet)
+Write the image | o=${out/#\~/$HOME}; case "$(realpath -m "$o")" in "$(pwd -P)"/*) echo "Not in the fleet repo: the image holds a key to your tailnet, and git would take it in. Choose a place outside it" >&2; exit 1 ;; esac; fleet image --any --out "$o"
+What next | note: Start the machines from it (Secure Boot off), then: machines shows them, add gives one a name, and install takes the route tailscale:maintenance-... that machines shows.
+
+## machines | Machines that wait in maintenance mode, with their hardware
+Ask them | fleet machines
+
+## factory | What installer images can be made of, and what each machine's is made of
+List | fleet factory
+
 ## image | Write a machine's USB installer image to a file, to write to a stick yourself
 ! once
 ? host | Machine the stick is for | filter fleet-config names machines

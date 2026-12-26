@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "system": "x86_64-linux",
+  "virtualisation": "kvm",
+  "uefi": { "supported": true },
+  "hardware": {}
+}

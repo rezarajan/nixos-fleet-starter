@@ -21,12 +21,6 @@
       url = "github:zhaofengli/colmena";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # The kexec installer that `fleet install` builds on (installer/).
-    nixos-images = {
-      url = "github:nix-community/nixos-images";
-      inputs.nixos-stable.follows = "nixpkgs";
-      inputs.nixos-unstable.follows = "nixpkgs";
-    };
   };
 
   outputs =
@@ -168,6 +162,41 @@
               ]
           );
           installer = drv "installer" example.packages.${system}.installer;
+          # The factory (installer/): what makes two images the same one, and what is in the catalogue.
+          factory =
+            let
+              f = import ./installer {
+                inherit nixpkgs;
+                ownExtensions = ./tests/install/extensions;
+              };
+              of = extensions: { inherit system extensions; };
+              both = f.compose (of [
+                "tools"
+                "bcachefs"
+              ]);
+              names = map (l: l.name) both.layers;
+              file = i: name: (lib.findFirst (l: l.name == name) null i.layers).file.drvPath;
+            in
+            assert f.extensions ? tools && f.extensions ? wifi;
+            assert
+              names == [
+                "base"
+                "bcachefs"
+                "tools"
+                "custom"
+              ];
+            assert
+              (f.schematic (of [
+                "bcachefs"
+                "tools"
+                "tools"
+              ])).id == both.schematic.id;
+            assert (f.schematic (of [ "tools" ])).id != both.schematic.id;
+            # A layer is built once, whatever it is combined with.
+            assert file both "tools" == file (f.compose (of [ "tools" ])) "tools";
+            assert file both "base" == file (f.compose (of [ ])) "base";
+            assert !(builtins.tryEval (f.compose (of [ "nope" ])).boot.drvPath).success;
+            pkgs.writeText "factory" "ok";
           # The template's settings are all real settings, with valid values. Its machine has no
           # hardware yet: it has its fleet commands, but no system for Nix or Colmena to build.
           template =
@@ -567,6 +596,17 @@
               }
             ];
           }).config.system.build.installTest;
+
+        # `fleet image` and `fleet install`, whole: a machine started from its image, with the
+        # laptop's connection cut halfway.
+        image-test =
+          let
+            fleet = mkFleet { root = ./tests/install; };
+          in
+          import ./tests/install-vm.nix {
+            inherit pkgs fleet;
+            host = fleet.legacyPackages.${system}.fleet;
+          };
 
         # A machine joins a tailnet with a key issued for it, and comes back after it was removed.
         tailscale-test = import ./tests/tailscale-vm.nix {

@@ -1,0 +1,24 @@
+{
+  "timeZone": "UTC",
+  "secrets": {
+    "admins": ["age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"]
+  },
+  "access": {
+    "tailscale": { "enable": true, "tags": ["tag:fleet"] },
+    "tailcat": { "provisioning": false }
+  },
+  "installer": { "extensions": ["tools"] },
+  "tagged": {
+    "server": {
+      "sealed": true,
+      "desktop": { "enable": false },
+      "disk": { "encrypt": false, "device": "/dev/disk/by-id/virtio-system" }
+    }
+  },
+  "users": {
+    "admin": {
+      "admin": true,
+      "sshKeys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderPlaceholderPlaceholderPlace example"]
+    }
+  }
+}

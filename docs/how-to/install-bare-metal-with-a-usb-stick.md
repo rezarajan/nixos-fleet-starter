@@ -3,11 +3,12 @@
 *How-to: install a physical PC (or any machine with nothing to connect to) by booting it once
 from a USB stick, then finishing from your laptop.*
 
-The stick holds the fleet installer and the machine's derived identity. When the machine boots
+The stick holds a [small system that runs in memory](../explanation/maintenance-mode.md) and the
+machine's derived identity. When the machine boots
 from it, it comes up as `<host>` on your tailnet and on its own Tailcat address, so
 `fleet install <host>` can find it with no `--via`.
 
-> **Status:** tested on a UEFI virtual machine; not yet on real hardware ([#1](https://github.com/rezarajan/nixos-fleet-starter/issues/1)).
+> **Status:** tested on virtual machines (UEFI; on legacy BIOS only as far as maintenance mode); not yet on real hardware ([#1](https://github.com/rezarajan/nixos-fleet-starter/issues/1)).
 
 ## Before you start
 
@@ -15,7 +16,7 @@ from it, it comes up as `<host>` on your tailnet and on its own Tailcat address,
 - `SOPS_AGE_KEY_FILE` points at your age key, `secrets.admins` and `access.tailcat.region` are set in
   `site.json`, and `tailscale-oauth-secret` is stored
   ([tutorial](../tutorials/your-first-fleet.md)).
-- A USB stick of 2 GB or more. **It is overwritten.**
+- A USB stick of 512 MB or more (4 GB with the `drivers` extension). **It is overwritten.**
 - The machine can get to the internet, over **one** of:
   - a wired network (DHCP), or
   - a Wi-Fi network (WPA2/WPA3-Personal) declared in `site.json`, with its passphrase stored.
@@ -24,7 +25,7 @@ from it, it comes up as `<host>` on your tailnet and on its own Tailcat address,
 ## Steps
 
 1. Make the image. It is a Limine boot image (one FAT32 partition, UEFI and legacy BIOS) of
-   the fleet installer, with this host's identity added when the file is written. The
+   maintenance mode, with this host's identity added when the file is written. The
    identity is never in the Nix store.
    ```bash
    fleet image front-desk --out ~/front-desk.img
@@ -41,16 +42,18 @@ from it, it comes up as `<host>` on your tailnet and on its own Tailcat address,
 4. At the machine: turn **Secure Boot off**, plug in the stick (and the network cable, if it
    has one), and boot from the stick. Pick it once in the boot menu, or put it **after** the
    internal disk in the boot order. A blank disk is skipped, so the machine falls through to the stick.
-5. Wait a minute or two. The machine joins your tailnet as `front-desk` (it decrypts the auth
-   key with its derived identity) and starts serving its Tailcat address.
+5. Wait some seconds. Its screen says `MAINTENANCE MODE`, with its network, addresses and hardware,
+   and `Tailnet online` once it has joined your tailnet as `front-desk`. Nothing on its disk has
+   been touched, and the stick is not needed any more: the system is in memory.
 6. From your laptop:
    ```bash
    fleet install front-desk
    ```
-   `fleet` sees it is already running the fleet installer and skips the kexec switch. The rest
+   `fleet` sees it is in maintenance mode already and skips the kexec switch. The rest
    is the same as [a remote install](install-a-machine.md).
-7. When it reboots into the new system, remove the stick. If the machine boots the stick
-   again, `fleet` warns you: remove it, or put the internal disk first in the boot order.
+7. Remove the stick when you like. An image installs its machine once: started again, it starts the
+   machine's disk, or says `IS INSTALLED ALREADY` and stays off the network. (To install the
+   machine anew: make a new image, or pick "Install again" in the stick's boot menu.)
 
 ## Make the stick on another machine
 
@@ -83,6 +86,24 @@ install: they hold that identity ([the sequence](../explanation/how-machines-are
 Your age key decrypts every secret, the fleet seed included: if you would rather it never
 left your laptop, make the image there.
 
+## Many machines, one image
+
+`fleet image --any --out any.img` writes an image that is for no machine in particular. Start any
+number of machines from it; each shows up in your tailnet as `maintenance-<id>`:
+```bash
+fleet machines                                              # what waits, with its hardware
+fleet add                                                   # give one a name and its settings
+fleet install front-desk --via tailscale:maintenance-1a2b3c4d
+```
+It becomes `front-desk`, as the same tailnet device. (For ARM machines: `--system aarch64-linux`.)
+
+## A network boot, or other hardware
+
+- `fleet image front-desk --format pxe --out <folder>` writes a kernel, two initrds and an iPXE script
+  instead. Serve the folder over HTTP to that machine only: `identity.img` holds its keys.
+- An image has the drivers of common hardware. `fleet set` a machine's `installer.extensions` for more
+  (`fleet factory` lists them), or `installer.kernelParams`, for example `ip=...` where there is no DHCP.
+
 ## Machines on Wi-Fi only
 
 The stick joins Wi-Fi by itself: nobody types a password at the machine. Before step 1:
@@ -93,8 +114,7 @@ The stick joins Wi-Fi by itself: nobody types a password at the machine. Before 
 2. (By hand instead: `wifi.office.ssid` in `site.json`, then `set-secret value wifi-office`.)
 3. Continue with step 1. If a network has no passphrase, the build stops and names it.
 
-The installer on the stick decrypts the passphrase with the machine's identity, joins the
-network, then joins your tailnet. The installed system joins the same networks at every boot
+The image has the passphrases of its machine's networks. It joins the network, then your tailnet. The installed system joins the same networks at every boot
 (NetworkManager system profiles, before anyone logs in), so it stays reachable after the
 reboot and from then on. A machine can join other networks, or none, with its own `wifi` in
 its `host.json` ([reference](../reference/fleet-repo.md#settings)).
@@ -112,10 +132,13 @@ a phone with USB tethering for the install: the installer sees it as a wired net
 
 - Check that the machine has a network link and that Secure Boot is off.
 - On Wi-Fi: check the SSID is spelled exactly as broadcast, and that the network is
-  WPA2/WPA3-Personal. A monitor and keyboard on the machine show the installer's console:
-  `iwctl station list` and `iwctl known-networks list` show what it sees and tried. To get
-  going by hand: `iwctl station wlan0 connect "<SSID>"` (it asks for the passphrase). That
-  gets the installer online; the installed system still needs the network in `site.json`.
+  WPA2/WPA3-Personal. The
+  machine's screen shows its network and the last messages. For a shell, choose "with a root shell"
+  in the stick's boot menu and press Alt+F2: `iwctl station list` and `iwctl known-networks list`
+  show what it sees and tried. To get going by hand: `iwctl station wlan0 connect "<SSID>"`.
+  The installed system still needs the network in `site.json`.
+- The screen says there is no network card that the image has a driver for: add the `drivers`
+  extension to the machine's `installer.extensions` and make the image again.
 - Compute its address and try it directly: `fleet connect front-desk`. See
   [Reach a machine not on your tailnet](reach-a-machine-not-on-your-tailnet.md).
 - If the machine already has a shell but you cannot reach it, use `fleet bootstrap` instead

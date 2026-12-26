@@ -37,9 +37,16 @@ writeShellApplication {
 
     seedFile=$flake/secrets/fleet.yaml
     [ -f "$seedFile" ] || { echo "fleet: no fleet seed yet; run \`fleet sync\`" >&2; exit 1; }
-    sops decrypt --extract '["seed"]' "$seedFile" | fleet-derive "$host" "$idgen" "$tcgen" "$region" "$id"
+    seed=$(sops decrypt --extract '["seed"]' "$seedFile") # once: a hardware key may ask for a touch
+    printf '%s' "$seed" | fleet-derive "$host" "$idgen" "$tcgen" "$region" "$id"
 
-    # Files nixos-anywhere copies onto the new system.
+    # The key of the images that are for any machine (`fleet image --any`): one that started such
+    # an image lets this in, until it is installed as the machine it becomes.
+    mkdir -p "$rt/any"
+    [ "$host" = _any ] || printf '%s' "$seed" | fleet-derive _any 1 1 0 "$rt/any"
+    unset seed
+
+    # Files for the new system (install.nix).
     install -d -m 755 "$rt/extra/etc/ssh"
     install -m 600 "$id/ssh_host_ed25519_key" "$rt/extra/etc/ssh/"
     install -m 644 "$id/ssh_host_ed25519_key.pub" "$rt/extra/etc/ssh/"
@@ -73,6 +80,7 @@ writeShellApplication {
       HostName fleet-target
       User root
       IdentityFile $id/provision_key
+      $([ "$host" = _any ] || echo "IdentityFile $rt/any/provision_key")
       ProxyCommand ${fleet-connect}/bin/fleet-connect $conn/routes
       # Trust comes from the route (WireGuard: Tailscale or Tailcat); the host key changes at
       # every stage (old system, installer, new system), so none is remembered or compared.
@@ -83,10 +91,8 @@ writeShellApplication {
       ServerAliveInterval 15
       ServerAliveCountMax 4
     EOF
-    # `ssh` for nixos-anywhere and nix: always this config. nixos-anywhere's first step,
-    # ssh-copy-id, would hang at a shell over Tailscale SSH; the routes already authenticate.
+    # `ssh` for nix: always this config.
     printf '#!/bin/sh\nexec ${openssh}/bin/ssh -F %s "$@"\n' "$conn/ssh_config" > "$conn/bin/ssh"
-    printf '#!/bin/sh\nexit 0\n' > "$conn/bin/ssh-copy-id"
-    chmod 700 "$conn/bin/ssh" "$conn/bin/ssh-copy-id"
+    chmod 700 "$conn/bin/ssh"
   '';
 }

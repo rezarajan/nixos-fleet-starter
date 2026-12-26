@@ -40,7 +40,7 @@ installs, `c` connects, `d` deploys, `s` changes a setting and `x` removes the o
    A journey that erases a disk (`install`, `usb`, `reach`) or replaces a system (`adopt`)
    runs only once you type the machine's name.
 4. **The run.** Each step in turn, with a spinner and how long it took. A `fleet` command
-   shows its phases as they happen (connecting, switching to the installer, building,
+   shows its phases as they happen (connecting, switching to maintenance mode, building,
    installing, handing over, verifying), each with its time and checks, and its output in a
    box below (`l`: full screen; ↑↓ scrolls). A step that needs your terminal (writing a USB
    stick with sudo, a shell on a machine) gets it, then the app comes back. A step you do
@@ -83,6 +83,7 @@ is, and secrets are typed (or piped) where the step asks for them, as `set-secre
 | `status` | `fleet status`, for the machines or tags you name, or all |
 | `install`, `usb`, `reach`, `adopt` | Puts it on the hardware. `usb` writes the stick for you (through `sudo`) |
 | `image` | Writes a machine's USB installer image to a file you choose, to write to a stick yourself (or on another computer). Refuses a place inside the fleet repo: the image holds the machine's keys |
+| `image-any`, `machines`, `factory` | One image for many machines; the machines that wait after starting from it; what images can be made of |
 | `deploy`, `connect` | Day to day |
 | `update` | Updates the fleet template (`nix flake update fleet`), runs `nix flake check` (every installed machine evaluates, every setting is valid), then deploys if you said so. Only `flake.lock` changes ([why](fleet-repo.md#updates-never-break-the-repo)) |
 

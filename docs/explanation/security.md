@@ -41,6 +41,10 @@
   is for the admins only: no machine can decrypt it, and it can do nothing but add devices with
   your tags. The key on a USB stick lasts a week and is reusable, like the identity beside it: keep
   the stick as you would keep the machine.
+- **Maintenance mode** has no passwords and no login prompt: only keys get in, `fleet`'s and those
+  you gave it. It says who it is on its screen, and nothing secret. The image for any machine
+  (`fleet image --any`) holds a reusable key to your tailnet but no machine's identity: whoever has
+  it can add devices with your tags until the key ends, and decrypt nothing.
 - **Each machine decrypts secrets with its own identity key.** sops's config is built by
   Nix from `secrets.admins` and each `identity.json`. If a machine is lost or
   compromised, bump `identity.generation` and reinstall it: its old key stops
@@ -53,11 +57,12 @@
 - **Wi-Fi passphrases** are common secrets: every machine can decrypt every network's
   passphrase. On disk they are root-only, but NetworkManager's settings dialog may reveal them
   to whoever sits at the desktop, so treat them as known to everyone who uses the machines,
-  like any office Wi-Fi password. The USB stick holds them only encrypted.
+  like any office Wi-Fi password. An image holds the passphrases of its machine's networks in plain
+  text, next to the machine's own key: one more reason to keep the stick safe.
 
 ## Trust during the install
 
-Host keys change at every stage (old system, installer, new system), so `fleet` does not pin
+Host keys change at every stage (old system, maintenance mode, new system), so `fleet` does not pin
 SSH host keys during provisioning. Trust comes from the route instead: Tailscale and Tailcat
 are both WireGuard tunnels to a key you control (your tailnet's node, or the machine's
 Tailcat key). With a plain `ssh:` route over an untrusted network, there is no such tunnel.

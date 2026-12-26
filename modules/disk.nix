@@ -149,7 +149,7 @@ in
                     content = {
                       type = "luks";
                       name = "cryptroot";
-                      # Only read at install time (nixos-anywhere --disk-encryption-keys). Never stored.
+                      # Only read at install time (lib/fleet/install.nix puts it there). Never stored.
                       passwordFile = "/tmp/luks-passphrase";
                       settings = {
                         allowDiscards = true;

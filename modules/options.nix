@@ -210,6 +210,10 @@ in
       default = "limine";
       description = "Boot loader (fixed at install time)";
     };
+    installer = {
+      extensions = strs "Layers of its installer image: wifi (on by itself when there are networks), drivers, zfs, bcachefs, or your own (extensions/<name>.nix); fleet factory lists them";
+      kernelParams = strs "Kernel parameters of its installer image, e.g. ip=... for a network without DHCP";
+    };
     identity.generation = mkOption {
       type = types.ints.positive;
       default = 1;

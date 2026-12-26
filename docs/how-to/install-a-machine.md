@@ -43,8 +43,8 @@ first connection. If the machine has no system yet, or you cannot reach it, use
    You type it at the console on the first boot, so pick one you can type there. It is never
    stored: it goes to the installer and nowhere else. (Guided `fleet install` asks for it on
    its form instead.)
-3. Wait. `fleet` prints each stage: sync, connect, switch to the fleet installer, record
-   hardware, build, install, hand over, reboot, verify. A typical desktop takes 10 to 30
+3. Wait. `fleet` prints each stage: sync, connect, switch to maintenance mode, record
+   hardware, build, install, verify. A typical desktop takes 10 to 30
    minutes, mostly copying the system.
 4. When it ends with **"front-desk is installed and reachable as configured"**, you're done:
    ```bash
@@ -53,8 +53,12 @@ first connection. If the machine has no system yet, or you cannot reach it, use
 5. Commit what `fleet` recorded: `hosts/front-desk/{facter.json,install.json,identity.json}`,
    `secrets/fleet.yaml` and `secrets/common.yaml` (re-encrypted to the new machine).
 
-`fleet` always switches into its own installer, even from a stock NixOS installer. It skips
-the switch only if the machine already runs a fleet image (it checks for `/etc/fleet-installer`).
+`fleet` always switches the machine into its own [maintenance mode](../explanation/maintenance-mode.md),
+even from a stock NixOS installer, unless it is there already.
+
+The machine carries the install out by itself. If your laptop sleeps or loses its network,
+`fleet` connects again and goes on; if you closed it, run `fleet install front-desk` again, from
+any computer with the repo: it finds out how far the machine is.
 
 ## If it stops
 

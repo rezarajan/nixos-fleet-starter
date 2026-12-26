@@ -41,13 +41,13 @@ disk: its `/etc/nixos`.
 sequenceDiagram
     autonumber
     actor You as You (fleet repo)
-    participant Inst as Fleet installer (in RAM)
+    participant Inst as Maintenance mode (in RAM)
     participant Disk as The machine's disk
 
     You->>Inst: connect, record hardware (facter.json) and install facts (install.json)
     You->>You: build the system from the machine's folder
     You->>You: fleet export: its folder + the fleet's part = its /etc/nixos
-    You->>Inst: nixos-anywhere: partition, install the system
+    You->>Inst: hand over the plan: it partitions and installs the system by itself
     You->>Disk: write /etc/nixos (configuration.nix, hardware-configuration.nix,<br/>facter.json, flake.nix, flake.lock, fleet/)
     Inst->>Inst: reboot into the new system
     Note over Disk: sudo nixos-rebuild switch now builds<br/>the very system that was installed

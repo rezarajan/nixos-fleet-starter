@@ -3,9 +3,11 @@
 # the system and disk script to install, the deploy user, the Tailcat region and key
 # generations. Each program is a short, straight list of the steps in this directory.
 #
-#   install   connect, switch to the fleet installer, record its hardware, then `finish`
+#   install   connect, switch to maintenance mode, record its hardware, then `finish`. Run again,
+#             it finds out how far the machine is (probe.nix) and does what is left
 #   finish    (second half of install: needs the recorded hardware, so it is built after);
 #             a machine that is not sealed gets its /etc/nixos (`export`)
+#   dashboard what a machine in maintenance mode shows on its screen
 #   deploy    sealed: send the system built here, switch. Otherwise: send the fleet's part of
 #             /etc/nixos, build on the machine with its own files, switch. Either way the machine
 #             goes back by itself if it cannot be reached after the switch (activate.nix).
@@ -24,10 +26,10 @@
   writeShellApplication,
   coreutils,
   nix,
-  nixos-anywhere,
   git,
   jq,
   gnutar,
+  writeText,
   steps,
   system,
   name,
@@ -47,6 +49,7 @@ let
   usesTailcat = tc.provisioning || tc.fallback;
   deploy = config.fleet.deployUser;
   bool = b: if b then "1" else "0";
+  wifi = lib.escapeShellArg (builtins.toJSON config.fleet.wifi);
   # It has an /etc/nixos of its own: not sealed, and in the current layout (export).
   withEtc = !sealed && kind != "legacy";
   migrateFirst = "${name} is not sealed, but is described in hosts.json (the first layout): move it to hosts/managed first: fleet migrate";
@@ -69,6 +72,10 @@ let
     };
     out = {
       default = "";
+      value = true;
+    };
+    format = {
+      default = "disk";
       value = true;
     };
     user = {
@@ -133,7 +140,6 @@ let
       runtimeInputs = steps ++ [
         coreutils
         nix
-        nixos-anywhere
         git
         jq
         gnutar
@@ -152,6 +158,16 @@ let
       '';
     };
 
+  confirm = ''
+    confirm() {
+      if [ "$yes" != yes ]; then
+        { : </dev/tty; } 2>/dev/null || { echo "fleet: $1 Run this at a terminal, or pass --yes." >&2; exit 1; }
+        echo "$1 Type ${name} to continue:" >&2
+        read -r answer </dev/tty; [ "$answer" = ${name} ] || { echo "aborted" >&2; exit 1; }
+      fi
+      : >"$rt/confirmed" # install.nix tells the machine
+    }
+  '';
   # For the programs that change a machine: stop with the way back in, or ask first.
   guards = ''
     # The machine must be what this configuration is built for, before anything is changed.
@@ -164,12 +180,7 @@ let
       echo "  then: sudo systemctl stop fleet-tailcat-provision; sudo rm -rf /var/lib/fleet-provision" >&2
       exit 1
     }
-    confirm() {
-      [ "$yes" = yes ] && return 0
-      { : </dev/tty; } 2>/dev/null || { echo "fleet: $1 Run this at a terminal, or pass --yes." >&2; exit 1; }
-      echo "$1 Type ${name} to continue:" >&2
-      read -r answer </dev/tty; [ "$answer" = ${name} ] || { echo "aborted" >&2; exit 1; }
-    }
+    ${confirm}
   '';
 
   # The Tailscale key it joins with (authkey.nix): for one device and a day, or a week for a USB
@@ -233,54 +244,135 @@ in
       program "install" [ "via" "wait" "yes" ] ''
         ${guards}
         step "Connecting to ${name}"
-        fleet-wait "$rt" root up "$wait" || { echo "fleet: nothing answered (fleet image, or --via <route>)" >&2; exit 1; }
-        arch
-        confirm "This ERASES the disk of the machine reached above and installs ${name}."
-        ${lib.optionalString config.fleet.disk.encrypt passphrase}
-        ${authKey day false}
-        step "Switching ${name} to the fleet installer"
-        fleet-switch "$rt" ${name}
-        step "Recording ${name}'s hardware"
-        fleet-record "$rt" "$flake" ${rel} ${lib.trivial.release} ${freshLoader}
+        now=$(fleet-probe "$rt" ${name} ${deploy} "$wait") || { echo "fleet: nothing answered (fleet image, or --via <route>)" >&2; exit 1; }
+        case $now in
+          other) echo "fleet: that machine is being installed as $(jq -r .install.host "$rt/status.json"): not touching it" >&2; exit 1 ;;
+          installed) echo "    ✓ ${name} is installed already: only its access is left to verify" >&2 ;;
+          installing) echo "    ✓ its install has begun already ($(jq -r .install.stage "$rt/status.json")): going on from there" >&2 ;;
+          spent)
+            # Never over an installed system, not even with --yes: this may be meant to finish an install.
+            echo "fleet: $(jq -r .install.host "$rt/status.json") is installed already, but the machine started its image again. Take the image out (or put the disk first in its boot order), restart it, and run this again to finish." >&2
+            echo "  To erase it and install it anew: choose \"Install again\" in the image's boot menu, or make a new image." >&2
+            exit 1 ;;
+        esac
+        if [ "$now" != installed ]; then
+          arch
+          # The disk it was told to erase, and is erased: nothing to ask again.
+          formatted=$(jq -r '.install.formatted // empty' "$rt/status.json" 2>/dev/null || true)
+          if [ "$now" != installing ] || [ -z "$formatted" ]; then
+            [ "$now" = installing ] || confirm "This ERASES the disk of the machine reached above and installs ${name}."
+            ${lib.optionalString config.fleet.disk.encrypt passphrase}
+          fi
+          if [ "$now" != installing ]; then
+            ${authKey day false}
+            step "Putting ${name} into maintenance mode"
+            fleet-switch "$rt" "$flake" ${name} ${wifi}
+          fi
+          step "Recording ${name}'s hardware"
+          fleet-record "$rt" "$flake" ${rel} ${lib.trivial.release} ${freshLoader}
+        fi
         step "Building ${name}"
-        nix run "$flake#legacyPackages.${system}.fleet.hosts.${name}.finish" -- "$rt"
+        nix run "$flake#legacyPackages.${system}.fleet.hosts.${name}.finish" -- "$rt" "$now" "$wait" "$yes"
       '';
 
   # Built only after `install` recorded the hardware: it contains the system itself.
-  finish = writeShellApplication {
-    name = "fleet-finish-${name}";
-    runtimeInputs = steps ++ [
-      coreutils
-      nixos-anywhere
-    ];
-    text = ''
-      rt=$1
-      step() { echo "==> $*" >&2; }
-      keep() { echo "fleet: stopped. The provisioning access stays: fleet connect ${name}" >&2; exit 1; }
-      ${lib.optionalString withEtc ''
-        # Its own /etc/nixos: the fleet's part, and its configuration.nix to change there.
-        mkdir -p "$rt/extra/etc" && cp -r --no-preserve=mode ${export} "$rt/extra/etc/nixos"
-      ''}
-      step "Installing ${name} on ${
-        lib.concatMapStringsSep ", " (d: d.device) (lib.attrValues config.disko.devices.disk)
-      } (${config.fleet.boot.loader})"
-      # The disk passphrase, for an encrypted disk (an array: none at all otherwise).
-      keys=(${lib.optionalString config.fleet.disk.encrypt ''--disk-encryption-keys /tmp/luks-passphrase "$rt/disk-passphrase"''})
-      PATH="$rt/conn/bin:$PATH" nixos-anywhere --phases disko,install \
-        --store-paths ${config.system.build.diskoScript} ${config.system.build.toplevel} \
-        "''${keys[@]}" --extra-files "$rt/extra" -i "$rt/id/provision_key" --target-host root@fleet-target
-      step "Handing over and rebooting"
-      fleet-handover "$rt" ${bool access.tailscale.enable} ${bool tc.provisioning}
-      fleet-wait "$rt" ${deploy} gone 120 || true
-      fleet-wait "$rt" ${deploy} up 900 || keep
-      if fleet-on "$rt" ${deploy} 'test -e /etc/fleet-installer' 2>/dev/null; then
-        echo "fleet: it booted the installer again: remove the USB stick or put the disk first" >&2; keep
-      fi
-      ${verifyThenClean}
-      step "${name} is installed and reachable as configured"
-      ${lib.optionalString withEtc ''echo "    its configuration is in /etc/nixos on it: change configuration.nix there, then sudo nixos-rebuild switch" >&2''}
-    '';
-  };
+  finish =
+    let
+      disks = map (d: d.device) (lib.attrValues config.disko.devices.disk);
+      # What the machine is told (installer/agent/state.go); install.nix adds the store paths.
+      plan = writeText "fleet-plan-${name}.json" (
+        builtins.toJSON {
+          host = name;
+          system = "${toplevel}";
+          disko = "${config.system.build.diskoScript}";
+          mount = "${config.system.build.mountScript}";
+          inherit disks;
+          tailscale = access.tailscale.enable;
+        }
+      );
+    in
+    writeShellApplication {
+      name = "fleet-finish-${name}";
+      runtimeInputs = steps ++ [
+        coreutils
+        jq
+      ];
+      text = ''
+        rt=$1 now=$2 wait=$3 yes=$4
+        step() { echo "==> $*" >&2; }
+        ${confirm}
+        keep() { echo "fleet: stopped. The provisioning access stays: fleet connect ${name}. Then again: fleet install ${name}" >&2; exit 1; }
+        began=$(jq -r '.install.disko // empty' "$rt/status.json" 2>/dev/null || true)
+        if [ "$now" = installing ] && [ "$began" != ${config.system.build.diskoScript} ]; then
+          confirm "${name}'s disk settings changed since its install began: this ERASES ${
+            lib.concatStringsSep ", " (map (d: d.device) (lib.attrValues config.disko.devices.disk))
+          } and starts over."
+          ${lib.optionalString config.fleet.disk.encrypt ''
+            if [ -n "$(jq -r '.install.formatted // empty' "$rt/status.json" 2>/dev/null || true)" ]; then
+              ${passphrase}
+            fi # else `install` asked for it
+          ''}
+        fi
+        if [ "$now" != installed ]; then
+          umask 022 # what goes onto the new system
+          ${lib.optionalString withEtc ''
+            # Its own /etc/nixos: the fleet's part, and its configuration.nix to change there.
+            mkdir -p "$rt/extra/etc" && cp -r --no-preserve=mode ${export} "$rt/extra/etc/nixos"
+          ''}
+          ${lib.optionalString access.tailscale.enable ''
+            # The key issued for it, in case it does not get onto the tailnet before it restarts
+            # (if it does, the machine deletes this one). A stored key it decrypts itself.
+            if [ -s "$rt/id/tailscale-auth-key" ]; then
+              install -D -m 400 "$rt/id/tailscale-auth-key" "$rt/extra/var/lib/fleet-tailscale/auth-key"
+            fi
+          ''}
+          ${lib.optionalString tc.provisioning ''
+            # Its Tailcat key: the same address after the restart, until `fleet` has verified its
+            # access (modules/access.nix, fleet-tailcat-provision).
+            if [ -s "$rt/address" ]; then
+              for f in server.private.json allow authorized_keys; do
+                install -D -m 400 "$rt/id/tailcat/$f" "$rt/extra/var/lib/fleet-provision/tailcat/$f"
+              done
+            fi
+          ''}
+          step "Installing ${name} on ${lib.concatStringsSep ", " disks} (${config.fleet.boot.loader})"
+          fleet-install "$rt" ${name} ${deploy} ${plan} ${toplevel} "$wait"
+          step "Waiting for ${name} to start its own system"
+          ${lib.optionalString (config.fleet.disk.encrypt) ''echo "    - its disk is encrypted: it may ask for the passphrase, on its screen" >&2''}
+          now=$(fleet-probe "$rt" ${name} ${deploy} 900 arrived) || keep
+          case $now in
+            installed) ;;
+            spent)
+              echo "fleet: ${name} is installed, but it started the installer image again instead of its disk." >&2
+              echo "  Remove the image (or put the disk first in its boot order), restart it, and run: fleet install ${name}" >&2
+              exit 1 ;;
+            *) echo "fleet: it is in maintenance mode again, and does not know of an install" >&2; keep ;;
+          esac
+        fi
+        ${lib.optionalString access.tailscale.enable ''
+          # The same tailnet device as during the install: same name, same address.
+          before=$(jq -r '.node // empty' "$rt/installed.json")
+          if [ -n "$before" ]; then
+            after=$(fleet-on "$rt" ${deploy} 'timeout 60 tailscale wait >/dev/null 2>&1; tailscale status --json' | jq -r '.Self.ID // empty') || after=
+            if [ "$after" = "$before" ]; then echo "    ✓ the same tailnet device as during the install" >&2
+            else
+              echo "    ! it is another tailnet device than during the install (it was $before, now ''${after:-none})." >&2
+              echo "      Delete the old one, and give the new one its name: https://login.tailscale.com/admin/machines" >&2
+            fi
+          fi
+        ''}
+        ${verifyThenClean}
+        step "${name} is installed and reachable as configured"
+        ${lib.optionalString withEtc ''echo "    its configuration is in /etc/nixos on it: change configuration.nix there, then sudo nixos-rebuild switch" >&2''}
+      '';
+    };
+
+  # The dashboard the machine shows on its own screen, here.
+  dashboard = program "dashboard" [ "via" "wait" ] ''
+    fleet-wait "$rt" root up "$wait" || { echo "fleet: ${name} does not answer" >&2; exit 1; }
+    fleet-on "$rt" root 'test -e /etc/fleet-installer' || { echo "fleet: ${name} is not in maintenance mode (fleet status shows installed machines)" >&2; exit 1; }
+    exec "$rt/conn/bin/ssh" -t -l root fleet-target fleet-maintenance dashboard
+  '';
 
   adopt =
     if config.fleet.disk.manage then
@@ -303,7 +395,7 @@ in
         ${lib.optionalString tc.provisioning ''fleet-provision "$rt" /var/lib/fleet-provision/tailcat''}
         step "Copying the system"
         # Locally built paths are not signed: the machine trusts root, so skip signature checks
-        # (as nixos-anywhere and Colmena do).
+        # (as Colmena does).
         PATH="$rt/conn/bin:$PATH" nix copy --no-check-sigs --to ssh-ng://root@fleet-target ${config.system.build.toplevel}
         step "Activating with test (a reboot undoes it)"
         fleet-activate "$rt" root ${config.system.build.toplevel} test ${deploy} || keep
@@ -488,12 +580,13 @@ in
         step "Copied: see git diff, then commit (a file deleted on it stays here: delete it too)"
       '';
 
-  image = program "image" [ "out" ] ''
-    [ -n "$out" ] || { echo "usage: fleet image ${name} --out <file>" >&2; exit 2; }
+  image = program "image" [ "out" "format" ] ''
+    [ -n "$out" ] || { echo "usage: fleet image ${name} [--format disk|pxe] --out <file>" >&2; exit 2; }
     ${authKey (7 * day) true}
-    step "Writing the fleet installer image for ${name}"
-    fleet-image-identity "$rt" ${name} "$out"
+    step "Writing ${name}'s image"
+    fleet-image-identity "$rt" "$flake" ${name} ${wifi} "$out" "$format"
     echo "    wrote $out. It holds ${name}'s keys: keep it safe, delete it after use." >&2
+    [ "$format" = disk ] || { echo "    serve the folder over HTTP, and have iPXE chain to boot.ipxe in it; then: fleet install ${name}" >&2; exit 0; }
     echo "    1. sudo dd if=$out of=/dev/sdX bs=4M conv=fsync status=progress" >&2
     echo "    2. at the machine: Secure Boot off, stick in, network cable in (or a Wi-Fi from site.json in range), boot the stick once" >&2
     echo "    3. here: fleet install ${name}" >&2

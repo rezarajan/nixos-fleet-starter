@@ -10,6 +10,7 @@ generation in the config rotates that key.
 Writes into <outdir> (which must exist, owner-only):
     ssh_host_ed25519_key(.pub)    the machine's identity: decrypts its secrets (sops/age)
     provision_key(.pub)           SSH key for logging in through the first-mile Tailcat server
+    machine-seed                  its tailnet device while it is installed (installer/agent/identity.go)
     tailcat/server.private.json   the machine's Tailcat server key (fixed relay region)
     tailcat/client.private.json   the fleet's Tailcat client key (the same for every host),
     tailcat/client.pub            and its public key: the client `fleet` connects with
@@ -71,6 +72,12 @@ def main() -> None:
         os.path.join(outdir, "provision_key"),
         derive(seed, "provision", host, tailcat_gen),
         f"fleet-provision-{host}",
+    )
+
+    write(
+        os.path.join(outdir, "machine-seed"),
+        derive(seed, "tailscale-machine", host, identity_gen).hex().encode() + b"\n",
+        0o600,
     )
 
     # Tailcat recomputes the public parts from Private; PSK and region are part of the

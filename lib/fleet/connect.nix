@@ -21,7 +21,7 @@ writeShellApplication {
       case "$kind" in
         tcp)
           # A real SSH greeting, not just a TCP connect: Tailscale accepts TCP to an offline
-          # peer. Kept short: callers like nixos-anywhere allow 10s for the whole connection.
+          # peer. Kept short: there may be more routes to try.
           if [ "$(timeout 5 socat -T 1 -u "TCP:$a:$b,connect-timeout=3" - 2>/dev/null | head -c 4)" = SSH- ]; then
             echo "[fleet] via $a:$b" >&2
             exec socat - "TCP:$a:$b"

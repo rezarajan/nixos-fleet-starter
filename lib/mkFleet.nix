@@ -271,50 +271,35 @@ let
     fleet template's lib/machine.nix.
   '';
 
-  # Whether any machine may be on the tailnet, from the settings files alone (evaluating every
-  # machine for this would slow down each install): a fleet with none needs no auth key.
-  usesTailscale =
-    let
-      on = s: s.access.tailscale.enable or false;
-    in
-    site.access.tailscale.enable
-    || lib.any on (lib.attrValues site.tagged)
-    || lib.any (i: on i.settings) (lib.attrValues info);
-
-  # One kexec installer for the whole fleet, for each architecture.
-  # It carries each machine's identity across kexec at run time, so it holds nothing
-  # machine-specific (see installer/).
+  # Maintenance mode (installer/): what a machine boots, in memory, to be installed. The factory puts
+  # its image together from layers, and a machine's settings say which (fleet.installer): machines
+  # with the same schematic share the very same image, and all of them share its base.
+  factory = import ../installer {
+    inherit nixpkgs;
+    ownExtensions = root + "/extensions";
+  };
   targets = [
     "x86_64-linux"
     "aarch64-linux"
   ];
-  installerSystem = lib.genAttrs targets (
-    target:
-    lib.nixosSystem {
+  composeFor =
+    target: f:
+    factory.compose {
       system = target;
-      inherit specialArgs;
-      modules = [
+      extensions = lib.unique (f.installer.extensions ++ lib.optional (f.wifi != { }) "wifi");
+      inherit (f.installer) kernelParams;
+      # The fleet's own additions, as a layer too.
+      modules = lib.optionals (builtins.pathExists (root + "/installer.nix")) [
         ../modules/options.nix
-        siteModule # the fleet's Wi-Fi networks
-        inputs.nixos-images.nixosModules.kexec-installer
-        inputs.nixos-images.nixosModules.noninteractive
-        inputs.sops-nix.nixosModules.sops
-        ../installer
-        (if builtins.pathExists (root + "/installer.nix") then root + "/installer.nix" else { }) # the fleet's own additions
-        {
-          _module.args = {
-            kexecRunSrc = inputs.nixos-images + "/nix/kexec-installer/kexec-run.sh";
-            inherit usesTailscale;
-            storedAuthKey = stored secretsFile "tailscale-auth-key";
-          };
-        }
+        siteModule
+        (root + "/installer.nix")
       ];
-    }
+    };
+  # The fleet's, for each architecture: for a machine that is not in it yet.
+  siteInstallers = lib.genAttrs targets (target: composeFor target site);
+  hostInstallers = lib.genAttrs hostNames (
+    name: composeFor (systemOf name) configurations.${name}.config.fleet
   );
-  # Reached by kexec from a running system...
-  installerFor = lib.mapAttrs (_: i: i.config.system.build.kexecInstallerTarball) installerSystem;
-  # ...or booted from a USB stick (`fleet image`): the very same kernel and initrd.
-  installerBootFor = lib.mapAttrs (_: i: i.config.system.build.fleetBoot) installerSystem;
 
   admins = site.secrets.admins;
   identityOf = name: lib.importJSON (hostFile name "identity.json");
@@ -363,13 +348,15 @@ let
       # legacyPackages, not `import nixpkgs {}`: keeps the flake's version info (26.11.<date>),
       # the same as nixosConfigurations use.
       pkgs = nixpkgs.legacyPackages.${system};
-      imageFor = lib.mapAttrs (
-        target: installerBoot:
-        pkgs.callPackage ../installer/image.nix {
-          inherit installerBoot;
+      # What the steps in lib/fleet need of an installer: to switch to it, and to write its image.
+      installerFor = target: i: {
+        inherit (i) kexec pxe schematic;
+        image = pkgs.callPackage ../installer/image.nix {
+          inherit (i) boot;
           targetPkgs = nixpkgs.legacyPackages.${target};
-        }
-      ) installerBootFor;
+        };
+      };
+      installers = lib.mapAttrs installerFor siteInstallers;
 
       # Bring your own key: the age plugins your key needs (`age-plugin-<name>`), wherever sops runs.
       agePlugins = map (
@@ -427,10 +414,12 @@ let
           hostNames
           hasHostFile
           admins
-          installerFor
-          imageFor
+          installers
+          factory
           systemOf
+          site
           ;
+        hostInstallers = lib.mapAttrs (name: installerFor (systemOf name)) hostInstallers;
         pkgsFor = target: nixpkgs.legacyPackages.${target};
         inherit sopsConfigFile agePlugins exports;
         machines = lib.mapAttrs (name: i: {
@@ -528,9 +517,9 @@ let
         ) hostNames) "a machine cannot be named fleet, set-secret or installer*: they are packages too";
         lib.mapAttrs (_: m: m.config.system.build.toplevel) machines
         // {
-          installer = installerFor.${system};
-          installerBoot = installerBootFor.${system};
-          installerImage = imageFor.${system};
+          installer = installers.${system}.kexec;
+          installerBoot = siteInstallers.${system}.boot;
+          installerImage = installers.${system}.image;
           fleet = fleetCli;
           set-secret = setSecret;
         };
@@ -542,6 +531,9 @@ let
           sync
           deploy
           status
+          imageAny
+          machines
+          factory
           steps
           stepsFor
           ;
@@ -613,7 +605,6 @@ let
           colmena.packages.${system}.colmena
           fleetCli
           setSecret
-          pkgs.nixos-anywhere
           pkgs.nixos-rebuild # deploy one machine without Colmena: nixos-rebuild switch --target-host
           pkgs.nixos-facter
           pkgs.sops

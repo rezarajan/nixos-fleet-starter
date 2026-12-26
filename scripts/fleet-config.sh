@@ -61,6 +61,9 @@ gen() {
     @regions) tailcat genkey --region=list 2>&1 ;; # it lists on stderr
     @tags) names tags ;;
     @admins) jq -r '.users | to_entries[] | select(.value.admin // false) | .key' "$SITE" ;;
+    @extensions) printf '%s\n' "wifi     on by itself when there are networks" "drivers  every driver and firmware file (large)" \
+      "zfs      for a disk layout that uses it" "bcachefs for a disk layout that uses it"
+      for e in extensions/*.nix; do [ ! -e "$e" ] || echo "$(basename "$e" .nix)  extensions/$(basename "$e")"; done ;;
     @plugins) tr ' ' '\n' <<<"$FLEET_AGE_PLUGINS" ;;
     *) ;;
   esac
