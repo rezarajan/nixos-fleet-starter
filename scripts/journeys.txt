@@ -46,6 +46,7 @@ Start $vcs | if [ "$vcs" = jj ]; then jj git init --colocate && jj status; else 
 ? password-hash-* | Password for * | password each for u in $people; do echo "$u"; done
 ? wifi-main | Passphrase of the Wi-Fi network $wifi | password each [ -z "$wifi" ] || echo main
 Version control is started (init) | [ -e .git ] || [ -d .jj ] || { echo "Nix only sees files that version control knows: run init first" >&2; exit 1; }
+Your private keys stay out of this repo | for k in "$key" "$sshkey"; do case "$(realpath -m -- "$k")" in "$(realpath .)"/*) echo "$k is in the fleet repo: git would keep it, and Nix copies the repo to its store, which every user can read. Choose a path outside it" >&2; exit 1 ;; esac; done
 Your age key (made if new) | [ -e "$key" ] || { mkdir -p "$(dirname "$key")" && age-keygen -o "$key"; }
 Your SSH key (made if new: it asks for a passphrase) | tty: [ -e "$sshkey" ] || { mkdir -p -m 700 "$(dirname "$sshkey")" && ssh-keygen -t ed25519 -f "$sshkey" -C "fleet admin"; }
 Time zone | fleet-config apply fleet-wide timeZone "set $timezone"

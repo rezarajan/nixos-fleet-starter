@@ -274,9 +274,10 @@ connection](docs/explanation/remote-provisioning.md).
 > run by hand on virtual machines over Tailscale itself, OpenSSH and Tailcat, with `fleet adopt`, the
 > fallback watchdog, and open machines rebuilt on themselves; those runs have not been repeated with
 > today's maintenance mode. With it, one install was run by hand with the real `fleet` command: a VM
-> behind NAT, over Tailcat's public relays, fetching from cache.nixos.org. Still to test: real
-> hardware (Wi-Fi was joined with simulated radios), ARM (it evaluates; `arm-test` needs a computer
-> that can build for ARM), a cloud provider, and Tailscale's own service.
+> behind NAT, over Tailcat's public relays, fetching from cache.nixos.org. Another was a desktop on a
+> libvirt VM with a legacy BIOS, over Tailscale's own service, with the image first in the boot order.
+> Still to test: real hardware (Wi-Fi was joined with simulated radios), ARM (it evaluates;
+> `arm-test` needs a computer that can build for ARM), and a cloud provider.
 
 ## Repos from before machine folders
 
