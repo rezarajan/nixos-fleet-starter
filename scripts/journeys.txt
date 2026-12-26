@@ -39,7 +39,7 @@ Start $vcs | if [ "$vcs" = jj ]; then jj git init --colocate && jj status; else 
 ? key | Your age key: it encrypts the fleet's secrets (a path that does not exist yet makes a new one; a line ending in … is typed on) | filter { printenv SOPS_AGE_KEY_FILE; ls -1 ~/.config/sops/age/*.txt 2>/dev/null; echo ~/.config/sops/age/keys.txt; echo "$HOME/…"; echo "/…"; } | awk '!s[$0]++'
 ? sshkey | Your SSH key: you log in to the machines with it (a path that does not exist yet makes a new one; a line ending in … is typed on) | filter { ls -1 ~/.ssh/*.pub 2>/dev/null | sed 's/\.pub$//'; echo ~/.ssh/id_ed25519; echo "$HOME/…"; echo "/…"; } | awk '!s[$0]++'
 ? timezone | The machines' time zone (type to search) | filter fleet-config names zones
-? region | Tailcat relay region near the machines (type to search) | filter fleet-config names regions
+? region | Tailcat relay region near the machines (type to search) | filter tailcat genkey --region=list 2>&1
 ? people | People who log in with a password: user names, space-separated (blank for none)
 ? wifi | Wi-Fi network (SSID) for machines without a cable (blank for none)
 ? tailscale-oauth-secret | Tailscale OAuth client secret: admin console > Settings > OAuth clients (scope auth_keys, tag:fleet). fleet issues each machine's key with it | secret
