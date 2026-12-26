@@ -273,9 +273,10 @@ connection](docs/explanation/remote-provisioning.md).
 > two mirrored disks, booted again from one after the other was wiped. An earlier installer was also
 > run by hand on virtual machines over Tailscale itself, OpenSSH and Tailcat, with `fleet adopt`, the
 > fallback watchdog, and open machines rebuilt on themselves; those runs have not been repeated with
-> today's maintenance mode. Still to test with it: real hardware, Wi-Fi, a whole install on legacy BIOS, a network boot,
-> Tailcat routes, ARM (it evaluates; `arm-test` needs a computer that can build for ARM), a cloud
-> provider, and issuing a key with Tailscale's own service.
+> today's maintenance mode. With it, one install was run by hand with the real `fleet` command: a VM
+> behind NAT, over Tailcat's public relays, fetching from cache.nixos.org. Still to test: real
+> hardware (Wi-Fi was joined with simulated radios), ARM (it evaluates; `arm-test` needs a computer
+> that can build for ARM), a cloud provider, and Tailscale's own service.
 
 ## Repos from before machine folders
 
@@ -368,8 +369,9 @@ Before a release, run these too. They need KVM (the ARM one does not) and a few 
   cuts it off or fails.
 - `nix build .#image-test` installs machines from their images over a tailnet (Headscale), whole: the
   connection is cut in the middle, `fleet install` is killed and started again, the power goes, the
-  image is started again after the install, a machine starts from an image for any machine, and one
-  that runs another Linux is switched over with kexec. Each must end as the same tailnet device.
+  image is started again after the install, a machine starts from an image for any machine, one starts
+  from the network with a legacy BIOS, and one that runs another Linux is switched over with kexec. Each must end as the same tailnet device.
+  And a machine without a cable joins Wi-Fi in maintenance mode.
 - `nix build .#tailscale-test` joins a machine to a tailnet (Headscale) with a key issued for it,
   reboots it, and brings it back after it was removed.
 - `nix build .#install-test` partitions two disks as a mirror, installs `tests/servers`' database

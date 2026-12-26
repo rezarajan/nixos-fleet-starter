@@ -8,7 +8,7 @@ machine's derived identity. When the machine boots
 from it, it comes up as `<host>` on your tailnet and on its own Tailcat address, so
 `fleet install <host>` can find it with no `--via`.
 
-> **Status:** tested on virtual machines (UEFI; on legacy BIOS only as far as maintenance mode); not yet on real hardware ([#1](https://github.com/rezarajan/nixos-fleet-starter/issues/1)).
+> **Status:** tested on virtual machines (UEFI and legacy BIOS); not yet on real hardware ([#1](https://github.com/rezarajan/nixos-fleet-starter/issues/1)).
 
 ## Before you start
 

@@ -13,6 +13,8 @@
 #              does not erase it, not even with --yes
 #   any        a machine from an image for any machine shows up, and becomes one of the fleet's,
 #              although its disk is encrypted, and its power goes in the middle of that
+#   network    a legacy BIOS machine with a blank disk starts from the network (iPXE), and is installed
+#   wireless   a machine without a cable joins the fleet's Wi-Fi in maintenance mode (simulated radios)
 #   switch     a machine that runs another Linux, with no image at all: maintenance mode is loaded
 #              over what runs (kexec), at the address it has, and it is installed
 {
@@ -34,7 +36,7 @@ let
       mkdir -p $out/bin
       cp ${
         lib.getExe host.imageAny.${pkgs.stdenv.hostPlatform.system}
-      } ${lib.getExe host.machines} $out/bin/
+      } ${lib.getExe host.machines} ${lib.getExe host.hosts.wireless.image} $out/bin/
     ''
     +
       lib.concatMapStrings
@@ -49,12 +51,14 @@ let
           "testvm"
           "second"
           "third"
+          "fourth"
         ]
   );
   systems = map (n: fleet.nixosConfigurations.${n}.config.system.build) [
     "testvm"
     "second"
     "third"
+    "fourth"
   ];
 in
 pkgs.testers.runNixOSTest {
@@ -102,6 +106,10 @@ pkgs.testers.runNixOSTest {
       };
       services.nginx = {
         enable = true;
+        virtualHosts."pxe" = {
+          default = true;
+          root = "/srv/pxe";
+        };
         virtualHosts."control.test" = {
           onlySSL = true;
           sslCertificate = "${cert}/cert.pem";
@@ -119,6 +127,8 @@ pkgs.testers.runNixOSTest {
           interface = "eth1";
           bind-interfaces = true;
           dhcp-range = "192.168.1.100,192.168.1.200,1h";
+          dhcp-host = "52:54:00:12:01:0d,set:pxe";
+          dhcp-boot = "tag:pxe,http://${config.networking.primaryIPAddress}/boot.ipxe";
           address = "/control.test/${config.networking.primaryIPAddress}";
         };
       };
@@ -331,6 +341,43 @@ pkgs.testers.runNixOSTest {
         now = devices()
         assert set(now) == {"laptop", "testvm", "second"} and now["second"]["id"] == first["id"], now
         other.crash()
+
+    with subtest("network: a legacy BIOS machine, started from the network"):
+        secret("secrets/hosts/fourth.yaml", "tailscale-auth-key", key("--reusable"))
+        laptop.succeed(LAPTOP + "fleet-image-fourth --format pxe --out /tmp/shared/pxe >&2")
+        control.succeed("mkdir -p /srv && cp -r /tmp/shared/pxe /srv/pxe && chmod -R a+rX /srv/pxe")
+        d = os.environ.get("TMPDIR", "/tmp") + "/fourth"
+        os.makedirs(d)
+        subprocess.check_call(["${pkgs.qemu_test}/bin/qemu-img", "create", "-q", "-f", "qcow2", f"{d}/disk", "12G"])
+        fourth = create_machine(" ".join([
+            "${pkgs.qemu_test}/bin/qemu-system-x86_64 -enable-kvm -cpu host -m 2048 -smp 2 -vga std -machine q35",
+            f"-drive if=none,id=disk,format=qcow2,file={d}/disk -device virtio-blk-pci,drive=disk,serial=system,bootindex=1",
+            f"-netdev vde,id=net,sock={os.environ['QEMU_VDE_SOCKET_1']} -device virtio-net-pci,netdev=net,mac=52:54:00:12:01:0d,bootindex=2",
+        ]), name="fourth")
+        fourth.start(allow_reboot=True)
+        fourth.wait_for_console_text("fourth: MAINTENANCE MODE")
+        laptop.wait_until_succeeds("tailscale status | grep -w fourth", timeout=120)
+        first = devices()["fourth"]
+        output = laptop.succeed(LAPTOP + "fleet-install-fourth --yes --wait 600 2>&1", timeout=900)
+        print(output)
+        assert "the same tailnet device as during the install" in output, output
+        assert devices()["fourth"]["id"] == first["id"], devices()
+        laptop.succeed("ssh -o StrictHostKeyChecking=no admin@fourth 'test ! -e /sys/firmware/efi && test ! -e /etc/fleet-installer'")
+        fourth.crash()
+
+    with subtest("wireless: a machine without a cable"):
+        secret("secrets/common.yaml", "wifi-office", "correct horse")
+        secret("secrets/hosts/wireless.yaml", "tailscale-auth-key", key())
+        laptop.succeed(LAPTOP + "fleet-image-wireless --out /tmp/shared/wireless.img >&2")
+        shutil.copy(str(laptop.shared_dir / "wireless.img"), d + "/image")
+        os.chmod(d + "/image", 0o600)
+        wireless = create_machine(" ".join([
+            "${pkgs.qemu_test}/bin/qemu-system-x86_64 -enable-kvm -cpu host -m 2048 -smp 2 -vga std -machine q35 -nic none",
+            f"-drive if=virtio,format=raw,file={d}/image",
+        ]), name="wireless")
+        wireless.start()
+        wireless.wait_for_console_text("Network   wlan.*10[.]9[.]8[.]", timeout=180)
+        wireless.crash()
 
     with subtest("switch: a machine that runs another Linux"):
         secret("secrets/hosts/third.yaml", "tailscale-auth-key", key())
