@@ -301,3 +301,27 @@ func TestReviewScrolls(t *testing.T) {
 		t.Errorf("j typed into the name scrolled (top %d) or was lost (%q)", a.review.top, a.review.confirm.Value())
 	}
 }
+
+func TestTypedLines(t *testing.T) {
+	for _, c := range []struct{ prefix, typed, want string }{
+		{"set ", "true", "set  true"}, // the line's own trailing space stays
+		{"set", "true", "set true"},
+		{"/home/me/", "k.txt", "/home/me/k.txt"},
+		{"/", "mnt/k.txt", "/mnt/k.txt"},
+		{"", "/mnt/k.txt", "/mnt/k.txt"},
+	} {
+		if got := joinTyped(c.prefix, c.typed); got != c.want {
+			t.Errorf("joinTyped(%q, %q) = %q, want %q", c.prefix, c.typed, got, c.want)
+		}
+	}
+	lines := []string{"/a/keys.txt", "/home/me/…", "/…"}
+	for a, want := range map[string][2]string{
+		"/a/keys.txt":    {"/a/keys.txt", ""},
+		"/home/me/k.txt": {"/home/me/…", "k.txt"},
+		"/mnt/k.txt":     {"/…", "mnt/k.txt"},
+	} {
+		if l, ty := pick(lines, a); l != want[0] || ty != want[1] {
+			t.Errorf("pick(%q) = %q, %q; want %q, %q", a, l, ty, want[0], want[1])
+		}
+	}
+}

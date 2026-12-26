@@ -4,7 +4,7 @@
 #   ? <name> | <question> [| <how>]          an answer it needs, used in its steps as $<name>.
 #       <how>: `choose A B ...` (a list), `filter <command>` (a searchable list of the
 #       command's lines), or nothing (typed). A list line ending in … is typed: the answer is
-#       that line, then what you type.
+#       that line, then what you type (a space between, unless the line ends in / or is only …).
 #       `secret` (hidden) or `password` (hidden, typed twice): never saved. With
 #       `each <command>`, one field per line the command prints (none: not asked), the *s of
 #       the name and question replaced by the line. A step gets it as the file
@@ -36,8 +36,8 @@ What next | note: Next: cd $dir && nix run, then setup.
 Start $vcs | if [ "$vcs" = jj ]; then jj git init --colocate && jj status; else git init -q && git add -A; fi
 
 ## setup | First-time setup, all guided: your keys, the fleet's settings, its secrets (after init)
-? key | Your age key: it encrypts the fleet's secrets (the last line makes a new one) | filter { ls -1 ~/.config/sops/age/*.txt 2>/dev/null; echo ~/.config/sops/age/keys.txt; } | awk '!s[$0]++'
-? sshkey | Your SSH key: you log in to the machines with it (the last line makes a new one) | filter { ls -1 ~/.ssh/*.pub 2>/dev/null | sed 's/\.pub$//'; echo ~/.ssh/id_ed25519; } | awk '!s[$0]++'
+? key | Your age key: it encrypts the fleet's secrets (a path that does not exist yet makes a new one; a line ending in … is typed on) | filter { printenv SOPS_AGE_KEY_FILE; ls -1 ~/.config/sops/age/*.txt 2>/dev/null; echo ~/.config/sops/age/keys.txt; echo "$HOME/…"; echo "/…"; } | awk '!s[$0]++'
+? sshkey | Your SSH key: you log in to the machines with it (a path that does not exist yet makes a new one; a line ending in … is typed on) | filter { ls -1 ~/.ssh/*.pub 2>/dev/null | sed 's/\.pub$//'; echo ~/.ssh/id_ed25519; echo "$HOME/…"; echo "/…"; } | awk '!s[$0]++'
 ? timezone | The machines' time zone (type to search) | filter fleet-config names zones
 ? region | Tailcat relay region near the machines (type to search) | filter tailcat genkey --region=list
 ? people | People who log in with a password: user names, space-separated (blank for none)

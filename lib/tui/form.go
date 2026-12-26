@@ -34,7 +34,7 @@ func newAskForm(qs []Question, given, known map[string]string, list lister, s St
 	typed := make([]string, len(qs)) // what was typed after a "…" line
 	answerOf := func(i int) string {
 		if strings.HasSuffix(vals[i], "…") {
-			return strings.TrimSuffix(vals[i], "…") + " " + typed[i]
+			return joinTyped(strings.TrimSuffix(vals[i], "…"), typed[i])
 		}
 		return vals[i]
 	}
@@ -241,9 +241,18 @@ func pick(lines []string, a string) (line, typed string) {
 		}
 	}
 	for _, l := range lines {
-		if p := strings.TrimSuffix(l, "…"); p != l && strings.HasPrefix(a, p+" ") {
-			return l, strings.TrimPrefix(a, p+" ")
+		if p := strings.TrimSuffix(l, "…"); p != l && strings.HasPrefix(a, joinTyped(p, "")) && a != "" {
+			return l, strings.TrimPrefix(a, joinTyped(p, ""))
 		}
 	}
 	return a, ""
+}
+
+// joinTyped: a "…" line's text, then what was typed after it. A line ending in "/" (or only "…")
+// is a path to go on with, so nothing separates them; otherwise a space does ("set" + "true").
+func joinTyped(prefix, typed string) string {
+	if prefix == "" || strings.HasSuffix(prefix, "/") {
+		return prefix + typed
+	}
+	return prefix + " " + typed
 }
